@@ -9,6 +9,7 @@ from typing import Any, Dict, List
 from agents.browser_agent import browse_webpage
 from agents.file_context import list_authorized_folders, list_documents
 from agents.job_hunter import USER_JOB_PROFILE, list_jobs
+from agents.ollama_brain import generate_ollama_reply
 from database import get_db, rows_to_dicts, utc_now
 
 AGENTS_REGISTRY: List[Dict[str, Any]] = [
