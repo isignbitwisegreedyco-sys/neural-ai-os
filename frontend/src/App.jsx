@@ -102,12 +102,19 @@ export default function App() {
   const [fillResult, setFillResult] = useState(null);
   const [browserNotice, setBrowserNotice] = useState("");
 
-  // Job Hunter state
+  // Job Hunter (Hopin-Inspired) state
+  const [jobSubTab, setJobSubTab] = useState("drop");
+  const [hiddenRadar, setHiddenRadar] = useState({ active_resume: "", presets: [] });
+  const [referrals, setReferrals] = useState([]);
+  const [applyDraft, setApplyDraft] = useState(null);
+  const [refTargetJob, setRefTargetJob] = useState(null);
+  const [refForm, setRefForm] = useState({ referrer_name: "", referrer_email: "", post_context: "" });
+  const [activeReferralDraft, setActiveReferralDraft] = useState(null);
   const [jobForm, setJobForm] = useState({
     title: "Associate Consultant",
     company: "",
     location: "Dubai, UAE",
-    source: "LinkedIn",
+    source: "LinkedIn Post (Hidden)",
     sponsorship_note: "Visa sponsorship offered",
     notes: "",
   });
@@ -119,7 +126,7 @@ export default function App() {
   const loadAll = async () => {
     try {
       setErrorBanner("");
-      const [h, m, j, p, mem, l, docs, folders, sessions, diag, evos] = await Promise.all([
+      const [h, m, j, p, mem, l, docs, folders, sessions, diag, evos, radar, refs] = await Promise.all([
         apiFetch("/api/health"),
         apiFetch("/api/messages"),
         apiFetch("/api/jobs"),
@@ -131,6 +138,8 @@ export default function App() {
         apiFetch("/api/browser/sessions"),
         apiFetch("/api/evolve/diagnostics"),
         apiFetch("/api/evolve/list"),
+        apiFetch("/api/jobs/hidden-radar"),
+        apiFetch("/api/jobs/referrals"),
       ]);
       setHealth(h);
       setMessages(m.messages || []);
@@ -143,6 +152,8 @@ export default function App() {
       setBrowserSessions(sessions.sessions || []);
       setDiagnostics(diag);
       setEvolutions(evos.evolutions || []);
+      setHiddenRadar(radar || { active_resume: "", presets: [] });
+      setReferrals(refs.referrals || []);
     } catch (err) {
       setErrorBanner(`Backend offline (${err.message}). Run FastAPI on port 8000.`);
     }
@@ -399,6 +410,62 @@ export default function App() {
   const handleJobStatus = async (jobId, status) => {
     await apiFetch(`/api/jobs/${jobId}`, { method: "PATCH", body: JSON.stringify({ status }) });
     await loadAll();
+  };
+
+  const handleApplyWithMe = async (jobId, markApplied = false) => {
+    try {
+      const res = await apiFetch(`/api/jobs/${jobId}/apply-draft`, {
+        method: "POST",
+        body: JSON.stringify({ recipient_email: "", mark_applied: markApplied }),
+      });
+      setApplyDraft(res.draft);
+      setActiveReferralDraft(null);
+      setRefTargetJob(null);
+      setJobNotice(
+        markApplied
+          ? `Marked Applied (L3) for ${res.draft.role_title} at ${res.draft.company}.`
+          : `Tailored 'Apply with Me' email drafted using ${res.draft.resume_filename}. Review below before sending.`
+      );
+      await loadAll();
+    } catch (err) {
+      setJobNotice(`Draft error: ${err.message}`);
+    }
+  };
+
+  const handleCreateReferralDraft = async (e) => {
+    e.preventDefault();
+    if (!refTargetJob) return;
+    try {
+      const res = await apiFetch(`/api/jobs/${refTargetJob.id}/referral-draft`, {
+        method: "POST",
+        body: JSON.stringify(refForm),
+      });
+      setActiveReferralDraft(res.referral);
+      setRefTargetJob(null);
+      setRefForm({ referrer_name: "", referrer_email: "", post_context: "" });
+      setJobNotice(`Warm referral ask drafted for ${res.referral.company}. Review & send from your Gmail.`);
+      await loadAll();
+    } catch (err) {
+      setJobNotice(`Referral error: ${err.message}`);
+    }
+  };
+
+  const handleReferralStatus = async (refId, status) => {
+    await apiFetch(`/api/jobs/referrals/${refId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    });
+    await loadAll();
+  };
+
+  const openMailtoDraft = (to, subject, body) => {
+    const href = `mailto:${encodeURIComponent(to || "")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    window.open(href, "_blank");
+  };
+
+  const openRadarQuery = (q) => {
+    const base = ["https", "://", "www.google.com/search?tbs=qdr:w&q="].join("");
+    window.open(base + encodeURIComponent(q), "_blank", "noopener,noreferrer");
   };
 
   const handleModeToggle = async (mode) => {
@@ -788,7 +855,7 @@ export default function App() {
           </div>
         )}
 
-        {/* 3. JOB HUNTER */}
+        {/* 3. JOB HUNTER (HOPIN-INSPIRED HIDDEN JOBS, APPLY-WITH-ME & WARM REFERRALS) */}
         {activeTab === "jobs" && (
           <div className="space-y-6">
             {jobData.profile && (
@@ -810,7 +877,7 @@ export default function App() {
                   <div className="font-semibold text-emerald-300 mt-1">{jobData.profile.availability}</div>
                 </div>
                 <div>
-                  <div className="text-slate-400">Primary Resume</div>
+                  <div className="text-slate-400">Preferred Dubai Resume</div>
                   <button
                     onClick={() => setActiveTab("files")}
                     className="font-semibold text-cyan-300 hover:underline mt-1 truncate block"
@@ -821,93 +888,366 @@ export default function App() {
               </div>
             )}
 
-            <form onSubmit={handleAddJob} className="glass-card rounded-2xl p-5 space-y-4">
-              <h3 className="text-sm font-semibold text-white">Score & Track a Dubai Opportunity</h3>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <input
-                  type="text"
-                  required
-                  value={jobForm.title}
-                  onChange={(e) => setJobForm({ ...jobForm, title: e.target.value })}
-                  placeholder="Job Title"
-                  className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
-                />
-                <input
-                  type="text"
-                  required
-                  value={jobForm.company}
-                  onChange={(e) => setJobForm({ ...jobForm, company: e.target.value })}
-                  placeholder="Company Name (e.g., PwC Middle East)"
-                  className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
-                />
-                <input
-                  type="text"
-                  value={jobForm.location}
-                  onChange={(e) => setJobForm({ ...jobForm, location: e.target.value })}
-                  placeholder="Location"
-                  className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
-                />
-                <select
-                  value={jobForm.source}
-                  onChange={(e) => setJobForm({ ...jobForm, source: e.target.value })}
-                  className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
-                >
-                  <option>LinkedIn</option>
-                  <option>Indeed</option>
-                  <option>Glassdoor</option>
-                  <option>GulfTalent</option>
-                  <option>Bayt</option>
-                  <option>Naukrigulf</option>
-                </select>
-                <input
-                  type="text"
-                  value={jobForm.sponsorship_note}
-                  onChange={(e) => setJobForm({ ...jobForm, sponsorship_note: e.target.value })}
-                  placeholder="Visa sponsorship note"
-                  className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
-                />
-                <button
-                  type="submit"
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-semibold text-sm"
-                >
-                  <Plus className="h-4 w-4" />
-                  Score & Track
-                </button>
-              </div>
-              {jobNotice && <p className="text-xs text-cyan-300">{jobNotice}</p>}
-            </form>
-
-            <div className="space-y-3">
-              {jobData.jobs.map((job) => (
-                <div key={job.id} className="glass-card rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-semibold text-white">{job.title}</span>
-                      <span className="text-slate-400">at</span>
-                      <span className="font-medium text-cyan-300">{job.company}</span>
-                      <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                        {job.match_score}% Match
-                      </span>
-                    </div>
-                    <div className="text-xs text-slate-400">
-                      {job.location} · {job.source} · {job.sponsorship_note}
-                    </div>
-                  </div>
-                  <select
-                    value={job.status}
-                    onChange={(e) => handleJobStatus(job.id, e.target.value)}
-                    className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200"
+            {/* Hopin-Style Sub-Navigation */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                {[
+                  { id: "drop", label: `Today's Drop (${jobData.jobs.filter((j) => j.status !== "skipped").length})` },
+                  { id: "radar", label: `Hidden Jobs Radar (${hiddenRadar.presets?.length || 0})` },
+                  { id: "referrals", label: `Warm Referrals (${referrals.length})` },
+                ].map((sub) => (
+                  <button
+                    key={sub.id}
+                    onClick={() => setJobSubTab(sub.id)}
+                    className={`px-4 py-2 rounded-xl text-xs font-semibold transition ${
+                      jobSubTab === sub.id
+                        ? "bg-cyan-400 text-slate-950"
+                        : "bg-slate-900 border border-slate-800 text-slate-300 hover:text-white"
+                    }`}
                   >
-                    <option value="saved">Saved</option>
-                    <option value="tailored">CV Tailored</option>
-                    <option value="ready_for_approval">Ready for Approval (L3)</option>
-                    <option value="applied">Applied</option>
-                    <option value="interview">Interview</option>
-                    <option value="rejected">Rejected</option>
-                  </select>
-                </div>
-              ))}
+                    {sub.label}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[11px] text-slate-400">
+                Zero blind sends — every email & referral requires your Level 3 approval.
+              </span>
             </div>
+
+            {jobNotice && (
+              <div className="p-3.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-200 text-xs">
+                {jobNotice}
+              </div>
+            )}
+
+            {/* Inline Apply-with-Me Review Drawer */}
+            {applyDraft && (
+              <div className="glass-card rounded-2xl p-5 border border-cyan-400/40 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300">
+                      Apply with Me · Level 3 Review
+                    </span>
+                    <h4 className="text-sm font-bold text-white mt-1">
+                      {applyDraft.role_title} at {applyDraft.company}
+                    </h4>
+                  </div>
+                  <button onClick={() => setApplyDraft(null)} className="text-xs text-slate-400 hover:text-white">
+                    Close
+                  </button>
+                </div>
+                <div className="text-xs text-slate-300">
+                  <span className="text-slate-400">Subject: </span>
+                  <span className="font-medium text-white">{applyDraft.subject}</span>
+                </div>
+                <textarea
+                  rows={7}
+                  value={applyDraft.body}
+                  onChange={(e) => setApplyDraft({ ...applyDraft, body: e.target.value })}
+                  className="w-full p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 font-mono"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-emerald-300">Attach: {applyDraft.resume_filename}</span>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => {
+                        navigator.clipboard?.writeText(`Subject: ${applyDraft.subject}\n\n${applyDraft.body}`);
+                        setJobNotice("Copied tailored application email to clipboard.");
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
+                    >
+                      Copy Draft
+                    </button>
+                    <button
+                      onClick={() => openMailtoDraft(applyDraft.recipient_email, applyDraft.subject, applyDraft.body)}
+                      className="px-3 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 font-semibold"
+                    >
+                      Open in Gmail / Mail
+                    </button>
+                    <button
+                      onClick={() => handleApplyWithMe(applyDraft.job_id, true)}
+                      className="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold"
+                    >
+                      Approve & Mark Applied
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Inline Warm Referral Composer */}
+            {refTargetJob && (
+              <form onSubmit={handleCreateReferralDraft} className="glass-card rounded-2xl p-5 border border-indigo-400/40 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-sm font-bold text-white">
+                    Get Warm Referral · {refTargetJob.title} at {refTargetJob.company}
+                  </h4>
+                  <button type="button" onClick={() => setRefTargetJob(null)} className="text-xs text-slate-400 hover:text-white">
+                    Cancel
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <input
+                    type="text"
+                    required
+                    value={refForm.referrer_name}
+                    onChange={(e) => setRefForm({ ...refForm, referrer_name: e.target.value })}
+                    placeholder="Referrer name (from LinkedIn/X post)"
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                  />
+                  <input
+                    type="email"
+                    value={refForm.referrer_email}
+                    onChange={(e) => setRefForm({ ...refForm, referrer_email: e.target.value })}
+                    placeholder="Referrer email (optional)"
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                  />
+                  <input
+                    type="text"
+                    value={refForm.post_context}
+                    onChange={(e) => setRefForm({ ...refForm, post_context: e.target.value })}
+                    placeholder="What they posted (e.g., referring for Dubai team)"
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+                  />
+                </div>
+                <button type="submit" className="px-4 py-2 rounded-xl bg-indigo-400 hover:bg-indigo-300 text-slate-950 font-semibold text-xs">
+                  Draft 3-Line Warm Referral Ask
+                </button>
+              </form>
+            )}
+
+            {activeReferralDraft && (
+              <div className="glass-card rounded-2xl p-5 border border-indigo-400/40 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-sm font-bold text-white">
+                    Warm Referral Draft → {activeReferralDraft.referrer_name} ({activeReferralDraft.company})
+                  </h4>
+                  <button onClick={() => setActiveReferralDraft(null)} className="text-xs text-slate-400 hover:text-white">
+                    Close
+                  </button>
+                </div>
+                <div className="text-xs text-slate-300">
+                  <span className="text-slate-400">Subject: </span>
+                  <span className="font-medium text-white">{activeReferralDraft.subject}</span>
+                </div>
+                <pre className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 whitespace-pre-wrap font-mono">
+                  {activeReferralDraft.body}
+                </pre>
+                <div className="flex gap-2 justify-end text-xs">
+                  <button
+                    onClick={() => openMailtoDraft(activeReferralDraft.referrer_email, activeReferralDraft.subject, activeReferralDraft.body)}
+                    className="px-3 py-1.5 rounded-lg bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 font-semibold"
+                  >
+                    Open in Gmail / Mail
+                  </button>
+                  <button
+                    onClick={() => {
+                      handleReferralStatus(activeReferralDraft.id, "sent");
+                      setActiveReferralDraft(null);
+                    }}
+                    className="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold"
+                  >
+                    Mark Referral Sent
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* SUB-TAB 1: TODAY'S DROP */}
+            {jobSubTab === "drop" && (
+              <div className="space-y-5">
+                <form onSubmit={handleAddJob} className="glass-card rounded-2xl p-5 space-y-4">
+                  <h3 className="text-sm font-semibold text-white">Add a Hidden Post or Portal Opportunity</h3>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <input
+                      type="text"
+                      required
+                      value={jobForm.title}
+                      onChange={(e) => setJobForm({ ...jobForm, title: e.target.value })}
+                      placeholder="Job Title"
+                      className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={jobForm.company}
+                      onChange={(e) => setJobForm({ ...jobForm, company: e.target.value })}
+                      placeholder="Company Name (e.g., Policybazaar.ae)"
+                      className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                    />
+                    <input
+                      type="text"
+                      value={jobForm.location}
+                      onChange={(e) => setJobForm({ ...jobForm, location: e.target.value })}
+                      placeholder="Location"
+                      className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                    />
+                    <select
+                      value={jobForm.source}
+                      onChange={(e) => setJobForm({ ...jobForm, source: e.target.value })}
+                      className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                    >
+                      <option>LinkedIn Post (Hidden)</option>
+                      <option>X / Twitter Post (Hidden)</option>
+                      <option>Indeed UAE</option>
+                      <option>Naukrigulf</option>
+                      <option>Bayt</option>
+                      <option>GulfTalent</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={jobForm.sponsorship_note}
+                      onChange={(e) => setJobForm({ ...jobForm, sponsorship_note: e.target.value })}
+                      placeholder="Visa sponsorship note"
+                      className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
+                    />
+                    <button
+                      type="submit"
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-semibold text-sm"
+                    >
+                      <Plus className="h-4 w-4" />
+                      Score & Add to Drop
+                    </button>
+                  </div>
+                </form>
+
+                <div className="space-y-3">
+                  {jobData.jobs
+                    .filter((j) => j.status !== "skipped")
+                    .map((job) => (
+                      <div key={job.id} className="glass-card rounded-2xl p-4 space-y-3">
+                        <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-semibold text-white">{job.title}</span>
+                              <span className="text-slate-400">at</span>
+                              <span className="font-medium text-cyan-300">{job.company}</span>
+                              <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                {job.match_score}% Match
+                              </span>
+                              {String(job.source || "").toLowerCase().includes("hidden") && (
+                                <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                  Hidden · Early Bird
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-slate-400">
+                              {job.location} · {job.source} · {job.sponsorship_note}
+                            </div>
+                            {job.match_reasons && (
+                              <div className="text-[11px] text-slate-300">{job.match_reasons}</div>
+                            )}
+                          </div>
+                          <select
+                            value={job.status}
+                            onChange={(e) => handleJobStatus(job.id, e.target.value)}
+                            className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200 shrink-0"
+                          >
+                            <option value="discovered">New Drop</option>
+                            <option value="saved">Saved</option>
+                            <option value="tailored">CV Tailored</option>
+                            <option value="ready_for_approval">Ready for Approval (L3)</option>
+                            <option value="referral_sent">Referral Sent</option>
+                            <option value="applied">Applied</option>
+                            <option value="interview">Interview</option>
+                            <option value="rejected">Rejected</option>
+                            <option value="skipped">Skipped</option>
+                          </select>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800/80">
+                          <button
+                            onClick={() => handleApplyWithMe(job.id, false)}
+                            className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-cyan-400 to-sky-500 hover:opacity-90 text-slate-950 font-semibold text-xs"
+                          >
+                            Apply with Me (Tailored Gmail)
+                          </button>
+                          <button
+                            onClick={() => {
+                              setRefTargetJob(job);
+                              setApplyDraft(null);
+                            }}
+                            className="px-3.5 py-1.5 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/30 text-indigo-200 font-semibold text-xs"
+                          >
+                            Get Warm Referral
+                          </button>
+                          <button
+                            onClick={() => handleJobStatus(job.id, "skipped")}
+                            className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-white text-xs"
+                          >
+                            Skip
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
+
+            {/* SUB-TAB 2: HIDDEN JOBS & REFERRER RADAR */}
+            {jobSubTab === "radar" && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {(hiddenRadar.presets || []).map((preset) => (
+                  <div key={preset.id} className="glass-card rounded-2xl p-5 flex flex-col justify-between gap-3">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] uppercase font-bold px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                          {preset.badge}
+                        </span>
+                        <span className="text-[11px] text-slate-400">{preset.platform}</span>
+                      </div>
+                      <h4 className="text-sm font-bold text-white">{preset.label}</h4>
+                      <p className="text-xs text-slate-400">{preset.why}</p>
+                      <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 font-mono text-[11px] text-cyan-200 break-all">
+                        {preset.query}
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => openRadarQuery(preset.query)}
+                      className="w-full py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-semibold text-xs"
+                    >
+                      Launch Live Hidden-Job Search (Past 7 Days) →
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* SUB-TAB 3: WARM REFERRALS PIPELINE */}
+            {jobSubTab === "referrals" && (
+              <div className="space-y-3">
+                {referrals.length === 0 ? (
+                  <div className="glass-card rounded-2xl p-6 text-center text-xs text-slate-400">
+                    No warm referral asks drafted yet. Click <span className="text-indigo-300 font-semibold">Get Warm Referral</span> on any job in Today&apos;s Drop.
+                  </div>
+                ) : (
+                  referrals.map((ref) => (
+                    <div key={ref.id} className="glass-card rounded-2xl p-4 space-y-2">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <div className="text-sm font-semibold text-white">
+                            {ref.referrer_name} · <span className="text-cyan-300">{ref.company}</span>
+                          </div>
+                          <div className="text-xs text-slate-400">{ref.role_title}</div>
+                        </div>
+                        <select
+                          value={ref.status}
+                          onChange={(e) => handleReferralStatus(ref.id, e.target.value)}
+                          className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200"
+                        >
+                          <option value="drafted">Drafted</option>
+                          <option value="sent">Sent</option>
+                          <option value="replied">Replied</option>
+                          <option value="referred">Referred</option>
+                        </select>
+                      </div>
+                      <pre className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-300 whitespace-pre-wrap font-mono">
+                        {ref.body}
+                      </pre>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
           </div>
         )}
 

@@ -23,7 +23,17 @@ from agents.file_context import (
     save_pasted_context,
     save_uploaded_file,
 )
-from agents.job_hunter import USER_JOB_PROFILE, add_job, list_jobs, update_job_status
+from agents.job_hunter import (
+    USER_JOB_PROFILE,
+    add_job,
+    generate_apply_draft,
+    generate_referral_draft,
+    get_hidden_job_radar,
+    list_jobs,
+    list_referrals,
+    update_job_status,
+    update_referral_status,
+)
 from agents.orchestrator import (
     AGENTS_REGISTRY,
     PERMISSION_LEVELS,
@@ -81,6 +91,21 @@ class JobCreateRequest(BaseModel):
 class JobStatusRequest(BaseModel):
     status: str
     notes: str = ""
+
+
+class ApplyDraftRequest(BaseModel):
+    recipient_email: str = ""
+    mark_applied: bool = False
+
+
+class ReferralDraftRequest(BaseModel):
+    referrer_name: str = "Hiring Team"
+    referrer_email: str = ""
+    post_context: str = ""
+
+
+class ReferralStatusRequest(BaseModel):
+    status: str
 
 
 class ModeUpdateRequest(BaseModel):
@@ -357,6 +382,46 @@ def create_job(payload: JobCreateRequest) -> Dict[str, Any]:
         sponsorship_note=payload.sponsorship_note,
         notes=payload.notes,
     )
+
+
+@app.get("/api/jobs/hidden-radar")
+def api_hidden_radar() -> Dict[str, Any]:
+    return get_hidden_job_radar()
+
+
+@app.get("/api/jobs/referrals")
+def api_list_referrals() -> Dict[str, Any]:
+    return {"referrals": list_referrals()}
+
+
+@app.patch("/api/jobs/referrals/{ref_id}")
+def api_patch_referral(ref_id: int, payload: ReferralStatusRequest) -> Dict[str, Any]:
+    try:
+        return {"referral": update_referral_status(ref_id, payload.status)}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/jobs/{job_id}/apply-draft")
+def api_apply_draft(job_id: int, payload: ApplyDraftRequest) -> Dict[str, Any]:
+    try:
+        return {"draft": generate_apply_draft(job_id, payload.recipient_email, payload.mark_applied)}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/jobs/{job_id}/referral-draft")
+def api_referral_draft(job_id: int, payload: ReferralDraftRequest) -> Dict[str, Any]:
+    try:
+        return {
+            "referral": generate_referral_draft(
+                job_id, payload.referrer_name, payload.referrer_email, payload.post_context
+            )
+        }
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 @app.patch("/api/jobs/{job_id}")

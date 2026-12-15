@@ -128,6 +128,21 @@ def init_db() -> None:
                 git_commit TEXT DEFAULT '',
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS referrals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_id INTEGER,
+                company TEXT NOT NULL,
+                role_title TEXT NOT NULL,
+                referrer_name TEXT DEFAULT 'Hiring Team / Referrer',
+                referrer_email TEXT DEFAULT '',
+                post_context TEXT DEFAULT '',
+                subject TEXT NOT NULL,
+                body TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'drafted',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
             """
         )
 
