@@ -1,0 +1,29 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# SQLite databases & local data
+*.db
+*.sqlite
+*.sqlite3
+backend/data/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Environment & Secrets
+.env
+.env.local
+*.pem
+*.key
+
+# macOS & Editors
+.DS_Store
+.vscode/settings.json
+*.log
