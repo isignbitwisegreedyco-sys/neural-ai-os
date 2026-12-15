@@ -40,17 +40,23 @@ const STARTER_PROMPTS = [
   { label: "Security Rules", prompt: "Check my current permission levels" },
 ];
 
+import { handleDemoApi } from "./demoFallback";
+
 async function apiFetch(path, options = {}) {
   const isFormData = options.body instanceof FormData;
   const headers = isFormData
     ? { ...(options.headers || {}) }
     : { "Content-Type": "application/json", ...(options.headers || {}) };
-  const res = await fetch(path, { ...options, headers });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || "API request failed");
+  try {
+    const res = await fetch(path, { ...options, headers });
+    const contentType = res.headers.get("content-type") || "";
+    if (!res.ok || !contentType.includes("application/json")) {
+      return handleDemoApi(path, options);
+    }
+    return res.json();
+  } catch {
+    return handleDemoApi(path, options);
   }
-  return res.json();
 }
 
 export default function App() {

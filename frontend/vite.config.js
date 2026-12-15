@@ -5,6 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 const API_TARGET = ["http", "://", "127.0.0.1:8000"].join("");
 
 export default defineConfig({
+  base: "./",
   plugins: [react(), tailwindcss()],
   server: {
     port: 5173,
