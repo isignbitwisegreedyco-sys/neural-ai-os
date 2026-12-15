@@ -1,13 +1,27 @@
-"""FastAPI Backend for the Personal Autonomous AI Agent (Phase 1)."""
+"""FastAPI Backend for the Personal Autonomous AI Agent."""
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+import os
+from typing import Any, Dict, List
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from agents.browser_agent import browse_webpage, fill_form_on_webpage, list_browser_sessions
+from agents.file_context import (
+    add_authorized_folder,
+    browse_local_folder,
+    delete_document,
+    list_authorized_folders,
+    list_documents,
+    read_local_file,
+    remove_authorized_folder,
+    save_pasted_context,
+    save_uploaded_file,
+)
 from agents.job_hunter import USER_JOB_PROFILE, add_job, list_jobs, update_job_status
 from agents.orchestrator import (
     AGENTS_REGISTRY,
@@ -15,12 +29,12 @@ from agents.orchestrator import (
     get_autonomy_mode,
     handle_user_command,
 )
-from database import get_db, init_db, rows_to_dicts, utc_now
+from database import SCREENSHOTS_DIR, get_db, init_db, rows_to_dicts, utc_now
 
 app = FastAPI(
     title="Personal Autonomous AI Agent API",
-    version="0.1.0",
-    description="Phase 1 local FastAPI + SQLite backend for your Personal Autonomous AI Agent.",
+    version="0.2.0",
+    description="Local FastAPI + SQLite + Playwright + File Context backend for your Personal Autonomous AI Agent.",
 )
 
 app.add_middleware(
@@ -68,6 +82,33 @@ class MemoryCreateRequest(BaseModel):
     value: str = Field(..., min_length=1, max_length=1000)
 
 
+class ContextPasteRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    content: str = Field(..., min_length=1, max_length=80000)
+    is_resume: bool = False
+
+
+class AuthorizeFolderRequest(BaseModel):
+    folder_path: str = Field(..., min_length=1, max_length=500)
+    label: str = Field(default="", max_length=120)
+
+
+class ReadLocalFileRequest(BaseModel):
+    file_path: str = Field(..., min_length=1, max_length=1000)
+    ingest_to_context: bool = False
+
+
+class BrowseRequest(BaseModel):
+    url: str = Field(..., min_length=3, max_length=1000)
+
+
+class FillFormRequest(BaseModel):
+    url: str = Field(..., min_length=3, max_length=1000)
+    field_values: Dict[str, str]
+    submit: bool = False
+    confirm_level3: bool = False
+
+
 # ---------- Core Endpoints ----------
 
 
@@ -77,12 +118,18 @@ def health_check() -> Dict[str, Any]:
         msg_count = conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
         task_count = conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
         job_count = conn.execute("SELECT COUNT(*) FROM job_applications").fetchone()[0]
+        doc_count = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
     return {
         "status": "online",
-        "phase": "Phase 1 — Foundation",
+        "phase": "Phase 1 + File Context + Playwright Browser Agent",
         "autonomy_mode": get_autonomy_mode(),
         "database": "sqlite (connected)",
-        "counts": {"messages": msg_count, "tasks": task_count, "jobs": job_count},
+        "counts": {
+            "messages": msg_count,
+            "tasks": task_count,
+            "jobs": job_count,
+            "documents": doc_count,
+        },
     }
 
 
@@ -94,8 +141,8 @@ def get_messages() -> Dict[str, Any]:
 
 
 @app.post("/api/chat")
-def post_chat(payload: ChatRequest) -> Dict[str, Any]:
-    return handle_user_command(payload.message)
+async def post_chat(payload: ChatRequest) -> Dict[str, Any]:
+    return await handle_user_command(payload.message)
 
 
 @app.get("/api/tasks")
@@ -108,6 +155,135 @@ def get_tasks() -> Dict[str, Any]:
 @app.get("/api/agents")
 def get_agents() -> Dict[str, Any]:
     return {"agents": AGENTS_REGISTRY}
+
+
+# ---------- File Upload & Pasted Context Endpoints ----------
+
+
+@app.get("/api/files")
+def get_files() -> Dict[str, Any]:
+    return {"documents": list_documents()}
+
+
+@app.post("/api/files/upload")
+async def upload_file(
+    file: UploadFile = File(...),
+    doc_type: str = Form("context"),
+    is_resume: bool = Form(False),
+) -> Dict[str, Any]:
+    content = await file.read()
+    if len(content) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File too large (max 15 MB).")
+    doc = save_uploaded_file(
+        filename=file.filename or "upload.txt",
+        content_bytes=content,
+        doc_type=doc_type,
+        is_resume=is_resume,
+    )
+    return {"document": doc}
+
+
+@app.post("/api/files/context")
+def paste_context(payload: ContextPasteRequest) -> Dict[str, Any]:
+    doc = save_pasted_context(
+        title=payload.title,
+        content=payload.content,
+        is_resume=payload.is_resume,
+    )
+    return {"document": doc}
+
+
+@app.delete("/api/files/{doc_id}")
+def remove_file(doc_id: int) -> Dict[str, Any]:
+    if not delete_document(doc_id):
+        raise HTTPException(status_code=404, detail="Document not found")
+    return {"deleted": True, "id": doc_id}
+
+
+# ---------- Authorized Local Computer File Endpoints ----------
+
+
+@app.get("/api/local-files/folders")
+def get_authorized_folders() -> Dict[str, Any]:
+    return {"folders": list_authorized_folders()}
+
+
+@app.post("/api/local-files/folders")
+def authorize_folder(payload: AuthorizeFolderRequest) -> Dict[str, Any]:
+    try:
+        folder = add_authorized_folder(payload.folder_path, payload.label)
+        return {"folder": folder}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/local-files/folders/{folder_id}")
+def revoke_folder(folder_id: int) -> Dict[str, Any]:
+    if not remove_authorized_folder(folder_id):
+        raise HTTPException(status_code=404, detail="Authorized folder not found")
+    return {"revoked": True, "id": folder_id}
+
+
+@app.get("/api/local-files/browse")
+def browse_local(path: str = Query(..., min_length=1)) -> Dict[str, Any]:
+    try:
+        return browse_local_folder(path)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/local-files/read")
+def read_local(payload: ReadLocalFileRequest) -> Dict[str, Any]:
+    try:
+        return read_local_file(payload.file_path, payload.ingest_to_context)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# ---------- Intelligent Browser Agent Endpoints (Playwright) ----------
+
+
+@app.get("/api/browser/sessions")
+def get_browser_sessions() -> Dict[str, Any]:
+    return {"sessions": list_browser_sessions()}
+
+
+@app.post("/api/browser/browse")
+async def browser_browse(payload: BrowseRequest) -> Dict[str, Any]:
+    try:
+        return await browse_webpage(payload.url)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Browser error: {exc}")
+
+
+@app.post("/api/browser/fill-form")
+async def browser_fill_form(payload: FillFormRequest) -> Dict[str, Any]:
+    try:
+        return await fill_form_on_webpage(
+            raw_url=payload.url,
+            field_values=payload.field_values,
+            submit=payload.submit,
+            confirm_level3=payload.confirm_level3,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Form automation error: {exc}")
+
+
+@app.get("/api/browser/screenshot/{filename}")
+def get_browser_screenshot(filename: str) -> FileResponse:
+    safe = os.path.basename(filename)
+    full_path = os.path.join(SCREENSHOTS_DIR, safe)
+    if not os.path.isfile(full_path):
+        raise HTTPException(status_code=404, detail="Screenshot not found")
+    return FileResponse(full_path, media_type="image/png")
 
 
 # ---------- AI Job Hunter Endpoints ----------

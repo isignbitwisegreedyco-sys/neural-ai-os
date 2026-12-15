@@ -9,10 +9,13 @@ import {
   Compass,
   Cpu,
   Database,
+  FileText,
+  FolderOpen,
   Globe,
   History,
   Link2,
   Lock,
+  Paperclip,
   Plus,
   RefreshCw,
   Send,
@@ -20,14 +23,16 @@ import {
   Shield,
   Sparkles,
   Trash2,
+  Upload,
 } from "lucide-react";
 
 const NAV_ITEMS = [
   { id: "chat", label: "Command Center", icon: Sparkles },
+  { id: "files", label: "Files & Local Mac", icon: FolderOpen },
+  { id: "browser", label: "Browser & Forms", icon: Globe },
+  { id: "jobs", label: "Job Hunter", icon: Briefcase },
   { id: "tasks", label: "Active Tasks", icon: Activity },
   { id: "agents", label: "AI Agents", icon: Bot },
-  { id: "jobs", label: "Job Hunter", icon: Briefcase },
-  { id: "browser", label: "Browser Activity", icon: Globe },
   { id: "research", label: "Research Workspace", icon: Compass },
   { id: "builder", label: "App Builder", icon: Code2 },
   { id: "apps", label: "Connected Apps", icon: Link2 },
@@ -38,17 +43,18 @@ const NAV_ITEMS = [
 ];
 
 const QUICK_PROMPTS = [
+  "Browse httpbin.org/forms/post and detect form fields",
+  "List my authorized local files and uploaded documents",
   "Show my Dubai job search profile and tracked roles",
   "Check my current permission levels",
-  "What is stored in my memory right now?",
-  "What agents are ready in Phase 1?",
 ];
 
 async function apiFetch(path, options = {}) {
-  const res = await fetch(path, {
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
-    ...options,
-  });
+  const isFormData = options.body instanceof FormData;
+  const headers = isFormData
+    ? { ...(options.headers || {}) }
+    : { "Content-Type": "application/json", ...(options.headers || {}) };
+  const res = await fetch(path, { ...options, headers });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
     throw new Error(err.detail || "API request failed");
@@ -68,11 +74,34 @@ export default function App() {
   const [memory, setMemory] = useState([]);
   const [logs, setLogs] = useState([]);
   const [settingsList, setSettingsList] = useState([]);
+  const [documents, setDocuments] = useState([]);
+  const [authFolders, setAuthFolders] = useState([]);
+  const [browserSessions, setBrowserSessions] = useState([]);
 
   // Chat state
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [chatUploadNotice, setChatUploadNotice] = useState("");
+  const chatFileInputRef = useRef(null);
   const chatEndRef = useRef(null);
+
+  // Files & Context state
+  const [isResumeUpload, setIsResumeUpload] = useState(true);
+  const [fileNotice, setFileNotice] = useState("");
+  const [pasteForm, setPasteForm] = useState({ title: "", content: "", is_resume: false });
+  const [folderInput, setFolderInput] = useState({ folder_path: "", label: "" });
+  const [browsedDir, setBrowsedDir] = useState(null);
+  const [readFilePreview, setReadFilePreview] = useState(null);
+
+  // Browser Agent & Form Auto-Fill state
+  const [browserUrl, setBrowserUrl] = useState("httpbin.org/forms/post");
+  const [browsing, setBrowsing] = useState(false);
+  const [activeBrowseResult, setActiveBrowseResult] = useState(null);
+  const [formValues, setFormValues] = useState({});
+  const [confirmSubmitL3, setConfirmSubmitL3] = useState(false);
+  const [fillingForm, setFillingForm] = useState(false);
+  const [fillResult, setFillResult] = useState(null);
+  const [browserNotice, setBrowserNotice] = useState("");
 
   // Job Hunter form state
   const [jobForm, setJobForm] = useState({
@@ -95,7 +124,7 @@ export default function App() {
   const loadAllData = async () => {
     try {
       setBackendError("");
-      const [h, m, t, a, j, p, mem, l, s] = await Promise.all([
+      const [h, m, t, a, j, p, mem, l, s, docs, folders, sessions] = await Promise.all([
         apiFetch("/api/health"),
         apiFetch("/api/messages"),
         apiFetch("/api/tasks"),
@@ -105,6 +134,9 @@ export default function App() {
         apiFetch("/api/memory"),
         apiFetch("/api/logs"),
         apiFetch("/api/settings"),
+        apiFetch("/api/files"),
+        apiFetch("/api/local-files/folders"),
+        apiFetch("/api/browser/sessions"),
       ]);
       setHealth(h);
       setMessages(m.messages || []);
@@ -115,6 +147,9 @@ export default function App() {
       setMemory(mem.memory || []);
       setLogs(l.logs || []);
       setSettingsList(s.settings || []);
+      setDocuments(docs.documents || []);
+      setAuthFolders(folders.folders || []);
+      setBrowserSessions(sessions.sessions || []);
     } catch (err) {
       setBackendError(
         `Backend unreachable (${err.message}). Make sure FastAPI is running on port 8000.`
@@ -145,6 +180,173 @@ export default function App() {
       setBackendError(err.message);
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleFileUpload = async (file, markResume = false, source = "files") => {
+    if (!file) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("doc_type", markResume ? "resume" : "context");
+    fd.append("is_resume", markResume ? "true" : "false");
+    try {
+      const res = await apiFetch("/api/files/upload", { method: "POST", body: fd });
+      const msg = `Uploaded '${res.document.filename}' (${res.document.char_count} chars extracted).`;
+      if (source === "chat") setChatUploadNotice(msg);
+      else setFileNotice(msg);
+      await loadAllData();
+    } catch (err) {
+      if (source === "chat") setChatUploadNotice(`Upload failed: ${err.message}`);
+      else setFileNotice(`Upload failed: ${err.message}`);
+    }
+  };
+
+  const handlePasteContext = async (e) => {
+    e.preventDefault();
+    if (!pasteForm.title.trim() || !pasteForm.content.trim()) return;
+    try {
+      const res = await apiFetch("/api/files/context", {
+        method: "POST",
+        body: JSON.stringify(pasteForm),
+      });
+      setFileNotice(`Saved context '${res.document.filename}' (${res.document.char_count} chars).`);
+      setPasteForm({ title: "", content: "", is_resume: false });
+      await loadAllData();
+    } catch (err) {
+      setFileNotice(`Error: ${err.message}`);
+    }
+  };
+
+  const handleDeleteDoc = async (docId) => {
+    try {
+      await apiFetch(`/api/files/${docId}`, { method: "DELETE" });
+      await loadAllData();
+    } catch (err) {
+      setFileNotice(`Error: ${err.message}`);
+    }
+  };
+
+  const handleAddAuthFolder = async (e) => {
+    e.preventDefault();
+    if (!folderInput.folder_path.trim()) return;
+    try {
+      await apiFetch("/api/local-files/folders", {
+        method: "POST",
+        body: JSON.stringify(folderInput),
+      });
+      setFolderInput({ folder_path: "", label: "" });
+      setFileNotice("Authorized local Mac folder.");
+      await loadAllData();
+    } catch (err) {
+      setFileNotice(`Folder error: ${err.message}`);
+    }
+  };
+
+  const handleRevokeFolder = async (folderId) => {
+    try {
+      await apiFetch(`/api/local-files/folders/${folderId}`, { method: "DELETE" });
+      setBrowsedDir(null);
+      await loadAllData();
+    } catch (err) {
+      setFileNotice(`Error: ${err.message}`);
+    }
+  };
+
+  const handleBrowseLocalDir = async (dirPath) => {
+    try {
+      const data = await apiFetch(`/api/local-files/browse?path=${encodeURIComponent(dirPath)}`);
+      setBrowsedDir(data);
+      setReadFilePreview(null);
+    } catch (err) {
+      setFileNotice(`Browse error: ${err.message}`);
+    }
+  };
+
+  const handleReadLocalFile = async (filePath, ingest = false) => {
+    try {
+      const data = await apiFetch("/api/local-files/read", {
+        method: "POST",
+        body: JSON.stringify({ file_path: filePath, ingest_to_context: ingest }),
+      });
+      setReadFilePreview(data);
+      if (ingest) {
+        setFileNotice(`Ingested local Mac file '${data.filename}' into Agent Context.`);
+        await loadAllData();
+      }
+    } catch (err) {
+      setFileNotice(`Read error: ${err.message}`);
+    }
+  };
+
+  const handleBrowseUrl = async (e) => {
+    e?.preventDefault();
+    if (!browserUrl.trim() || browsing) return;
+    setBrowsing(true);
+    setBrowserNotice("");
+    setFillResult(null);
+    setConfirmSubmitL3(false);
+    try {
+      const res = await apiFetch("/api/browser/browse", {
+        method: "POST",
+        body: JSON.stringify({ url: browserUrl }),
+      });
+      setActiveBrowseResult(res);
+      const initialVals = {};
+      (res.fields || []).forEach((f) => {
+        initialVals[f.selector] = "";
+      });
+      setFormValues(initialVals);
+      setBrowserNotice(`Loaded '${res.page_title}' — detected ${res.fields.length} interactive form field(s).`);
+      await loadAllData();
+    } catch (err) {
+      setBrowserNotice(`Error: ${err.message}`);
+    } finally {
+      setBrowsing(false);
+    }
+  };
+
+  const handleAutoPopulateFromMemory = () => {
+    if (!activeBrowseResult?.fields?.length) return;
+    const updated = { ...formValues };
+    activeBrowseResult.fields.forEach((f) => {
+      const key = `${f.label} ${f.name} ${f.placeholder}`.toLowerCase();
+      if (key.includes("name") || key.includes("custname")) updated[f.selector] = "Ankush Kushwaha";
+      else if (key.includes("email") || key.includes("mail")) updated[f.selector] = "ankush.kushwaha@example.com";
+      else if (key.includes("city") || key.includes("location")) updated[f.selector] = "Dubai, UAE (Relocating from India)";
+      else if (key.includes("role") || key.includes("position") || key.includes("title")) updated[f.selector] = "Associate Consultant";
+      else if (key.includes("comment") || key.includes("note") || key.includes("instruction") || key.includes("message")) {
+        updated[f.selector] = "Available immediately. Open to relocation to Dubai, UAE with visa sponsorship.";
+      }
+    });
+    setFormValues(updated);
+    setBrowserNotice("Pre-filled matching fields from your Memory profile. Review values before running Playwright.");
+  };
+
+  const handleRunFormFill = async (submit = false) => {
+    if (!activeBrowseResult || fillingForm) return;
+    setFillingForm(true);
+    setBrowserNotice("");
+    try {
+      const res = await apiFetch("/api/browser/fill-form", {
+        method: "POST",
+        body: JSON.stringify({
+          url: activeBrowseResult.url,
+          field_values: formValues,
+          submit,
+          confirm_level3: submit && confirmSubmitL3,
+        }),
+      });
+      setFillResult(res);
+      setBrowserNotice(
+        res.submitted
+          ? `Level 3 Approved: Filled ${res.filled_fields.length} field(s) and submitted the form.`
+          : `Level 2 Preview: Filled ${res.filled_fields.length} field(s) in Playwright without submitting.`
+      );
+      await loadAllData();
+    } catch (err) {
+      setBrowserNotice(`Blocked / Error: ${err.message}`);
+    } finally {
+      setFillingForm(false);
     }
   };
 
@@ -217,6 +419,8 @@ export default function App() {
     }
   };
 
+  const activeResume = documents.find((d) => d.is_resume);
+
   return (
     <div className="flex h-screen overflow-hidden text-slate-100">
       {/* Sidebar */}
@@ -228,7 +432,7 @@ export default function App() {
             </div>
             <div>
               <h1 className="text-sm font-bold tracking-wide text-white">AUTONOMOUS AI</h1>
-              <p className="text-[11px] text-cyan-400 font-medium">Command Center · Phase 1</p>
+              <p className="text-[11px] text-cyan-400 font-medium">Playwright + Files Live</p>
             </div>
           </div>
         </div>
@@ -257,44 +461,37 @@ export default function App() {
         <div className="p-4 border-t border-slate-800/80 text-xs space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-slate-400">Backend</span>
-            <span
-              className={`inline-flex items-center gap-1.5 font-medium ${
-                health ? "text-emerald-400" : "text-rose-400"
-              }`}
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  health ? "bg-emerald-400 animate-pulse" : "bg-rose-400"
-                }`}
-              />
+            <span className={`inline-flex items-center gap-1.5 font-medium ${health ? "text-emerald-400" : "text-rose-400"}`}>
+              <span className={`h-2 w-2 rounded-full ${health ? "bg-emerald-400 animate-pulse" : "bg-rose-400"}`} />
               {health ? "Online" : "Offline"}
             </span>
           </div>
           <div className="flex items-center justify-between">
             <span className="text-slate-400">Mode</span>
-            <span className="uppercase font-semibold text-cyan-300">
-              {permissions.autonomy_mode}
-            </span>
+            <span className="uppercase font-semibold text-cyan-300">{permissions.autonomy_mode}</span>
           </div>
         </div>
       </aside>
 
       {/* Main Content */}
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        {/* Top Bar */}
         <header className="h-16 shrink-0 border-b border-slate-800/80 bg-slate-950/70 backdrop-blur px-6 flex items-center justify-between">
           <div>
             <h2 className="text-base font-semibold text-white">
               {NAV_ITEMS.find((n) => n.id === activeTab)?.label}
             </h2>
             <p className="text-xs text-slate-400">
-              Local MacBook Air M1 Node · SQLite Persistence · Free-First Stack
+              MacBook Air M1 Node · File Context · Playwright Browser Automation
             </p>
           </div>
           <div className="flex items-center gap-3">
             <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900 border border-slate-800 text-xs text-slate-300">
               <Database className="h-3.5 w-3.5 text-cyan-400" />
-              <span>{health ? `${health.counts.tasks} tasks · ${health.counts.jobs} jobs` : "Connecting..."}</span>
+              <span>
+                {health
+                  ? `${health.counts.documents} docs · ${health.counts.tasks} tasks · ${health.counts.jobs} jobs`
+                  : "Connecting..."}
+              </span>
             </div>
             <button
               onClick={loadAllData}
@@ -312,11 +509,25 @@ export default function App() {
           </div>
         )}
 
-        {/* Workspace Body */}
         <div className="flex-1 overflow-y-auto p-6">
           {/* 1. AI CHAT / COMMAND CENTER */}
           {activeTab === "chat" && (
             <div className="h-full flex flex-col max-w-4xl mx-auto">
+              {documents.length > 0 && (
+                <div className="mb-3 flex items-center gap-2 flex-wrap text-xs">
+                  <span className="text-slate-400">Active Context:</span>
+                  {documents.slice(0, 4).map((d) => (
+                    <span
+                      key={d.id}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-200"
+                    >
+                      <FileText className="h-3 w-3" />
+                      {d.filename}
+                    </span>
+                  ))}
+                </div>
+              )}
+
               <div className="flex-1 space-y-4 overflow-y-auto pr-2 pb-4">
                 {messages.map((msg) => (
                   <div
@@ -341,8 +552,13 @@ export default function App() {
                 <div ref={chatEndRef} />
               </div>
 
-              {/* Quick Prompts */}
-              <div className="flex flex-wrap gap-2 py-3">
+              {chatUploadNotice && (
+                <div className="mb-2 text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-3 py-2">
+                  {chatUploadNotice}
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2 py-2.5">
                 {QUICK_PROMPTS.map((q) => (
                   <button
                     key={q}
@@ -354,20 +570,38 @@ export default function App() {
                 ))}
               </div>
 
-              {/* Input Box */}
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
                   handleSend();
                 }}
-                className="flex items-center gap-3 bg-slate-900/90 border border-slate-800 focus-within:border-cyan-500/60 rounded-xl p-2"
+                className="flex items-center gap-2 bg-slate-900/90 border border-slate-800 focus-within:border-cyan-500/60 rounded-xl p-2"
               >
+                <input
+                  ref={chatFileInputRef}
+                  type="file"
+                  className="hidden"
+                  accept=".pdf,.docx,.txt,.md,.csv,.json,.py,.js,.jsx,.html,.css"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) handleFileUpload(file, false, "chat");
+                    e.target.value = "";
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => chatFileInputRef.current?.click()}
+                  className="p-2 rounded-lg text-slate-400 hover:text-cyan-300 hover:bg-slate-800 transition"
+                  title="Upload PDF, DOCX, TXT, or code file as context"
+                >
+                  <Paperclip className="h-4 w-4" />
+                </button>
                 <input
                   type="text"
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
-                  placeholder="Give your agent an instruction (e.g., 'Show my Dubai job profile')..."
-                  className="flex-1 bg-transparent px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none"
+                  placeholder="Give an instruction, e.g. 'Browse httpbin.org/forms/post' or attach a file..."
+                  className="flex-1 bg-transparent px-2 py-2 text-sm text-white placeholder-slate-500 focus:outline-none"
                 />
                 <button
                   type="submit"
@@ -381,80 +615,407 @@ export default function App() {
             </div>
           )}
 
-          {/* 2. ACTIVE TASKS */}
-          {activeTab === "tasks" && (
-            <div className="max-w-5xl mx-auto space-y-4">
-              {tasks.length === 0 ? (
-                <EmptyState text="No tasks executed yet. Send an instruction in the Command Center to create your first task." />
-              ) : (
-                tasks.map((t) => {
-                  let steps = [];
-                  try {
-                    steps = JSON.parse(t.steps_json || "[]");
-                  } catch {
-                    steps = [];
-                  }
-                  return (
-                    <div
-                      key={t.id}
-                      className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-3"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                          <span className="font-semibold text-white">Task #{t.id}: {t.title}</span>
-                        </div>
-                        <div className="flex items-center gap-2 text-xs">
-                          <span className="px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-                            {t.agent_name}
-                          </span>
-                          <span className="px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300">
-                            Level {t.permission_level}
-                          </span>
-                        </div>
-                      </div>
-                      {steps.length > 0 && (
-                        <ol className="list-decimal list-inside text-xs text-slate-400 space-y-1">
-                          {steps.map((s, idx) => (
-                            <li key={idx}>{s}</li>
-                          ))}
-                        </ol>
-                      )}
-                    </div>
-                  );
-                })
+          {/* 2. FILES, CONTEXT & AUTHORIZED LOCAL MAC ACCESS */}
+          {activeTab === "files" && (
+            <div className="max-w-5xl mx-auto space-y-6">
+              {fileNotice && (
+                <div className="p-3 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-cyan-200 text-xs">
+                  {fileNotice}
+                </div>
               )}
+
+              {/* Upload File & Paste Context */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="p-5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                      <Upload className="h-4 w-4 text-cyan-400" />
+                      Upload File (PDF, DOCX, TXT, MD, Code)
+                    </h3>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={isResumeUpload}
+                      onChange={(e) => setIsResumeUpload(e.target.checked)}
+                      className="rounded border-slate-700"
+                    />
+                    Treat uploaded file as my Primary Resume (Source of Truth)
+                  </label>
+                  <label className="flex flex-col items-center justify-center p-6 border-2 border-dashed border-slate-700 hover:border-cyan-500/60 rounded-xl cursor-pointer transition bg-slate-950/60">
+                    <Upload className="h-6 w-6 text-cyan-400 mb-2" />
+                    <span className="text-xs text-slate-300 font-medium">
+                      Click to choose a file from your Mac
+                    </span>
+                    <span className="text-[11px] text-slate-500 mt-1">
+                      Supports PDF, DOCX, TXT, MD, CSV, JSON, JS, PY (max 15 MB)
+                    </span>
+                    <input
+                      type="file"
+                      className="hidden"
+                      accept=".pdf,.docx,.txt,.md,.csv,.json,.py,.js,.jsx,.html,.css"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleFileUpload(f, isResumeUpload, "files");
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                </div>
+
+                <form
+                  onSubmit={handlePasteContext}
+                  className="p-5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-3"
+                >
+                  <h3 className="text-sm font-semibold text-white">Paste Content or Context</h3>
+                  <input
+                    type="text"
+                    required
+                    value={pasteForm.title}
+                    onChange={(e) => setPasteForm({ ...pasteForm, title: e.target.value })}
+                    placeholder="Title (e.g., My Resume Summary or Target Job JD)"
+                    className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white"
+                  />
+                  <textarea
+                    required
+                    rows={4}
+                    value={pasteForm.content}
+                    onChange={(e) => setPasteForm({ ...pasteForm, content: e.target.value })}
+                    placeholder="Paste your resume text, LinkedIn bio, job description, or instructions..."
+                    className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white"
+                  />
+                  <div className="flex items-center justify-between">
+                    <label className="flex items-center gap-2 text-xs text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={pasteForm.is_resume}
+                        onChange={(e) => setPasteForm({ ...pasteForm, is_resume: e.target.checked })}
+                      />
+                      Mark as Resume
+                    </label>
+                    <button
+                      type="submit"
+                      className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs"
+                    >
+                      Save Context
+                    </button>
+                  </div>
+                </form>
+              </div>
+
+              {/* Uploaded Documents List */}
+              <div className="p-5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-3">
+                <h3 className="text-sm font-semibold text-white">
+                  Ingested Files & Context ({documents.length})
+                </h3>
+                {documents.length === 0 ? (
+                  <EmptyState text="No files or context uploaded yet. Upload your resume PDF/DOCX or paste content above." />
+                ) : (
+                  <div className="space-y-2.5">
+                    {documents.map((doc) => (
+                      <div
+                        key={doc.id}
+                        className="p-3.5 rounded-lg bg-slate-950/70 border border-slate-800 flex items-start justify-between gap-4"
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <FileText className="h-4 w-4 text-cyan-400 shrink-0" />
+                            <span className="font-semibold text-sm text-white truncate">
+                              {doc.filename}
+                            </span>
+                            {doc.is_resume === 1 && (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                Primary Resume
+                              </span>
+                            )}
+                            <span className="text-[11px] text-slate-500">
+                              {doc.char_count} chars
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-400 line-clamp-2">{doc.preview}</p>
+                        </div>
+                        <button
+                          onClick={() => handleDeleteDoc(doc.id)}
+                          className="p-2 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10"
+                          title="Delete document"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Authorized Local Computer Folders */}
+              <div className="p-5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-4">
+                <div>
+                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                    <FolderOpen className="h-4 w-4 text-cyan-400" />
+                    Authorized Mac Computer Folders (Level 2 Access Control)
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Your agent can ONLY browse and read local files inside folders you explicitly authorize below.
+                  </p>
+                </div>
+
+                <form onSubmit={handleAddAuthFolder} className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                  <input
+                    type="text"
+                    required
+                    value={folderInput.folder_path}
+                    onChange={(e) => setFolderInput({ ...folderInput, folder_path: e.target.value })}
+                    placeholder="Mac folder path (e.g., /Users/ankush/Documents)"
+                    className="md:col-span-2 px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white"
+                  />
+                  <input
+                    type="text"
+                    value={folderInput.label}
+                    onChange={(e) => setFolderInput({ ...folderInput, label: e.target.value })}
+                    placeholder="Label (e.g., My Documents)"
+                    className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white"
+                  />
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs"
+                  >
+                    Authorize Folder
+                  </button>
+                </form>
+
+                <div className="space-y-2">
+                  {authFolders.map((f) => (
+                    <div
+                      key={f.id}
+                      className="p-3 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-white">{f.label}</div>
+                        <div className="font-mono text-slate-400 truncate">{f.folder_path}</div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          onClick={() => handleBrowseLocalDir(f.folder_path)}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 font-medium"
+                        >
+                          Browse Files
+                        </button>
+                        <button
+                          onClick={() => handleRevokeFolder(f.id)}
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400"
+                          title="Revoke access"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {browsedDir && (
+                  <div className="p-4 rounded-lg bg-slate-950 border border-cyan-500/20 space-y-2">
+                    <div className="text-xs font-mono text-cyan-300">Browsing: {browsedDir.path}</div>
+                    <div className="max-h-56 overflow-y-auto divide-y divide-slate-800/70 text-xs">
+                      {browsedDir.entries.map((ent) => (
+                        <div key={ent.path} className="py-2 flex items-center justify-between gap-2">
+                          <span className={ent.is_dir ? "text-amber-300 font-medium" : "text-slate-200"}>
+                            {ent.is_dir ? `📁 ${ent.name}` : `📄 ${ent.name}`}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            {ent.is_dir ? (
+                              <button
+                                onClick={() => handleBrowseLocalDir(ent.path)}
+                                className="px-2.5 py-1 rounded bg-slate-800 text-cyan-300 hover:bg-slate-700"
+                              >
+                                Open
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  onClick={() => handleReadLocalFile(ent.path, false)}
+                                  className="px-2.5 py-1 rounded bg-slate-800 text-slate-200 hover:bg-slate-700"
+                                >
+                                  Read
+                                </button>
+                                <button
+                                  onClick={() => handleReadLocalFile(ent.path, true)}
+                                  className="px-2.5 py-1 rounded bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500/30"
+                                >
+                                  Add to Context
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {readFilePreview && (
+                  <div className="p-4 rounded-lg bg-slate-950 border border-emerald-500/30 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-emerald-300">
+                        File Preview: {readFilePreview.filename} ({readFilePreview.char_count} chars)
+                      </span>
+                    </div>
+                    <pre className="text-[11px] text-slate-300 whitespace-pre-wrap max-h-48 overflow-y-auto font-mono">
+                      {readFilePreview.content.slice(0, 2500)}
+                    </pre>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
-          {/* 3. AI AGENTS */}
-          {activeTab === "agents" && (
-            <div className="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-4">
-              {agents.map((a) => (
-                <div
-                  key={a.id}
-                  className="p-5 rounded-xl bg-slate-900/80 border border-slate-800 flex flex-col justify-between gap-3"
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <h3 className="font-semibold text-white">
-                        {a.priority}. {a.name}
-                      </h3>
-                      <span
-                        className={`text-[11px] px-2.5 py-0.5 rounded-full font-medium ${
-                          a.status === "active"
-                            ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                            : "bg-slate-800 text-slate-400"
-                        }`}
-                      >
-                        {a.status === "active" ? "Active" : "Planned"}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-400 leading-relaxed">{a.description}</p>
-                  </div>
-                  <div className="text-[11px] text-cyan-400 font-medium">{a.phase}</div>
+          {/* 3. INTELLIGENT BROWSER AGENT & FORM AUTO-FILL (PLAYWRIGHT LIVE) */}
+          {activeTab === "browser" && (
+            <div className="max-w-5xl mx-auto space-y-6">
+              <form
+                onSubmit={handleBrowseUrl}
+                className="p-5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                    <Globe className="h-4 w-4 text-cyan-400" />
+                    Playwright Live Browser & Form Detector
+                  </h3>
+                  <span className="text-[11px] text-emerald-400">Playwright Chromium Active</span>
                 </div>
-              ))}
+                <div className="flex gap-3">
+                  <input
+                    type="text"
+                    required
+                    value={browserUrl}
+                    onChange={(e) => setBrowserUrl(e.target.value)}
+                    placeholder="Enter any webpage URL (e.g., httpbin.org/forms/post)"
+                    className="flex-1 px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white"
+                  />
+                  <button
+                    type="submit"
+                    disabled={browsing}
+                    className="px-5 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-slate-950 font-semibold text-sm"
+                  >
+                    {browsing ? "Browsing..." : "Browse & Inspect"}
+                  </button>
+                </div>
+                {browserNotice && <p className="text-xs text-cyan-300">{browserNotice}</p>}
+              </form>
+
+              {activeBrowseResult && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                  {/* Live Screenshot & Page Summary */}
+                  <div className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-3">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-white truncate">
+                        {fillResult ? "After Playwright Form Fill" : activeBrowseResult.page_title}
+                      </span>
+                      <span className="text-cyan-400 shrink-0">Live Screenshot</span>
+                    </div>
+                    <img
+                      src={fillResult ? fillResult.screenshot_url : activeBrowseResult.screenshot_url}
+                      alt="Playwright capture"
+                      className="w-full rounded-lg border border-slate-800"
+                    />
+                    <p className="text-xs text-slate-400 line-clamp-4">{activeBrowseResult.summary}</p>
+                  </div>
+
+                  {/* Interactive Form Auto-Fill Panel */}
+                  <div className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="text-sm font-semibold text-white">
+                        Detected Form Fields ({activeBrowseResult.fields.length})
+                      </h4>
+                      <button
+                        type="button"
+                        onClick={handleAutoPopulateFromMemory}
+                        className="text-xs px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30"
+                      >
+                        Auto-Fill from Profile
+                      </button>
+                    </div>
+
+                    {activeBrowseResult.fields.length === 0 ? (
+                      <EmptyState text="No interactive input fields detected on this page. Try a form URL like httpbin.org/forms/post." />
+                    ) : (
+                      <>
+                        <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                          {activeBrowseResult.fields.map((f) => (
+                            <div key={f.selector} className="space-y-1">
+                              <label className="block text-[11px] text-slate-300 font-medium">
+                                {f.label} <span className="text-slate-500 font-mono">({f.type})</span>
+                              </label>
+                              <input
+                                type="text"
+                                value={formValues[f.selector] || ""}
+                                onChange={(e) =>
+                                  setFormValues({ ...formValues, [f.selector]: e.target.value })
+                                }
+                                placeholder={f.placeholder || `Value for ${f.label}`}
+                                className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white"
+                              />
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="pt-2 border-t border-slate-800 space-y-3">
+                          <label className="flex items-center gap-2 text-xs text-amber-300">
+                            <input
+                              type="checkbox"
+                              checked={confirmSubmitL3}
+                              onChange={(e) => setConfirmSubmitL3(e.target.checked)}
+                            />
+                            Level 3 Explicit Approval: Allow agent to click Submit on this form
+                          </label>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              disabled={fillingForm}
+                              onClick={() => handleRunFormFill(false)}
+                              className="flex-1 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 font-semibold text-xs"
+                            >
+                              {fillingForm ? "Filling..." : "Fill Form (Level 2 Preview)"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={fillingForm || !confirmSubmitL3}
+                              onClick={() => handleRunFormFill(true)}
+                              className="flex-1 px-3 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 text-slate-950 font-semibold text-xs"
+                            >
+                              Fill & Submit (Level 3)
+                            </button>
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Recent Browser Sessions */}
+              {browserSessions.length > 0 && (
+                <div className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2">
+                  <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Recent Browser Activity
+                  </h4>
+                  <div className="space-y-2">
+                    {browserSessions.slice(0, 6).map((s) => (
+                      <div
+                        key={s.id}
+                        className="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-medium text-white truncate">{s.page_title || s.url}</div>
+                          <div className="text-slate-400 truncate">{s.url}</div>
+                        </div>
+                        <span className="px-2 py-0.5 rounded bg-slate-800 text-cyan-300 shrink-0">
+                          {s.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -462,7 +1023,7 @@ export default function App() {
           {activeTab === "jobs" && (
             <div className="max-w-5xl mx-auto space-y-6">
               {jobData.profile && (
-                <div className="p-5 rounded-xl bg-slate-900/80 border border-cyan-500/20 grid grid-cols-2 md:grid-cols-4 gap-4 text-xs">
+                <div className="p-5 rounded-xl bg-slate-900/80 border border-cyan-500/20 grid grid-cols-2 md:grid-cols-5 gap-4 text-xs">
                   <div>
                     <div className="text-slate-400">Target Role</div>
                     <div className="font-semibold text-white mt-1">{jobData.profile.target_role}</div>
@@ -480,22 +1041,33 @@ export default function App() {
                   <div>
                     <div className="text-slate-400">Availability</div>
                     <div className="font-semibold text-emerald-300 mt-1">
-                      {jobData.profile.availability} (Relocating from India)
+                      {jobData.profile.availability}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">Active Resume</div>
+                    <div className="font-semibold text-cyan-300 mt-1 truncate">
+                      {activeResume ? activeResume.filename : "Not uploaded"}
                     </div>
                   </div>
                 </div>
               )}
 
-              {/* Add & Score Job Form */}
               <form
                 onSubmit={handleAddJob}
                 className="p-5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-4"
               >
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between flex-wrap gap-2">
                   <h3 className="text-sm font-semibold text-white">
                     Add & Score a Job Opportunity (Duplicate-Protected)
                   </h3>
-                  <span className="text-[11px] text-slate-400">Level 1 Automatic Scoring</span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("files")}
+                    className="text-xs px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300"
+                  >
+                    {activeResume ? "Manage Resume" : "Upload Resume (PDF/DOCX)"}
+                  </button>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <input
@@ -552,7 +1124,6 @@ export default function App() {
                 {jobNotice && <p className="text-xs text-cyan-300">{jobNotice}</p>}
               </form>
 
-              {/* Tracked Jobs List */}
               <div className="space-y-3">
                 {jobData.jobs.length === 0 ? (
                   <EmptyState text="No jobs tracked yet. Add a Dubai Associate Consultant role above to test relevance scoring and duplicate detection." />
@@ -595,18 +1166,84 @@ export default function App() {
             </div>
           )}
 
-          {/* 5-8. UPCOMING PHASE MODULES */}
-          {activeTab === "browser" && (
-            <PhaseModuleCard
-              phase="Phase 3 — Intelligent Browser Agent"
-              title="Playwright Semantic Browser Automation"
-              items={[
-                "Semantic DOM reading and multi-tab navigation",
-                "Authorized session persistence (no CAPTCHA or MFA bypassing)",
-                "Live screenshot & action feed inside this workspace",
-              ]}
-            />
+          {/* 5. ACTIVE TASKS */}
+          {activeTab === "tasks" && (
+            <div className="max-w-5xl mx-auto space-y-4">
+              {tasks.length === 0 ? (
+                <EmptyState text="No tasks executed yet. Send an instruction in the Command Center to create your first task." />
+              ) : (
+                tasks.map((t) => {
+                  let steps = [];
+                  try {
+                    steps = JSON.parse(t.steps_json || "[]");
+                  } catch {
+                    steps = [];
+                  }
+                  return (
+                    <div
+                      key={t.id}
+                      className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                          <span className="font-semibold text-white">Task #{t.id}: {t.title}</span>
+                        </div>
+                        <div className="flex items-center gap-2 text-xs">
+                          <span className="px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                            {t.agent_name}
+                          </span>
+                          <span className="px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300">
+                            Level {t.permission_level}
+                          </span>
+                        </div>
+                      </div>
+                      {steps.length > 0 && (
+                        <ol className="list-decimal list-inside text-xs text-slate-400 space-y-1">
+                          {steps.map((s, idx) => (
+                            <li key={idx}>{s}</li>
+                          ))}
+                        </ol>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
           )}
+
+          {/* 6. AI AGENTS */}
+          {activeTab === "agents" && (
+            <div className="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-4">
+              {agents.map((a) => (
+                <div
+                  key={a.id}
+                  className="p-5 rounded-xl bg-slate-900/80 border border-slate-800 flex flex-col justify-between gap-3"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <h3 className="font-semibold text-white">
+                        {a.priority}. {a.name}
+                      </h3>
+                      <span
+                        className={`text-[11px] px-2.5 py-0.5 rounded-full font-medium ${
+                          a.status === "active"
+                            ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                            : "bg-slate-800 text-slate-400"
+                        }`}
+                      >
+                        {a.status === "active" ? "Active" : "Planned"}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-400 leading-relaxed">{a.description}</p>
+                  </div>
+                  <div className="text-[11px] text-cyan-400 font-medium">{a.phase}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* 7-8. UPCOMING MODULES */}
           {activeTab === "research" && (
             <PhaseModuleCard
               phase="Phase 6 — Deep Research Agent"
@@ -632,10 +1269,10 @@ export default function App() {
           {activeTab === "apps" && (
             <div className="max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-4">
               {[
-                { name: "SQLite Local Database", status: "Connected", note: "Stores chat, tasks, jobs, memory & logs" },
-                { name: "Ollama Local AI (M1)", status: "Next (Phase 2)", note: "100% free local LLM inference on MacBook Air" },
-                { name: "Playwright Browser", status: "Planned (Phase 3)", note: "Local browser automation engine" },
-                { name: "GitHub Integration", status: "Git Ready", note: "Local repository initialized for GitHub push" },
+                { name: "SQLite Local Database", status: "Connected", note: "Stores chat, tasks, jobs, documents, memory & logs" },
+                { name: "Playwright Chromium", status: "Active", note: "Live web browsing, screenshots & form auto-fill" },
+                { name: "Local Mac File Access", status: "Active", note: `${authFolders.length} authorized local folder(s)` },
+                { name: "Ollama Local AI (M1)", status: "Next (Phase 2)", note: "100% free local LLM reasoning on MacBook Air" },
               ].map((appItem) => (
                 <div
                   key={appItem.name}
@@ -672,7 +1309,7 @@ export default function App() {
                   required
                   value={memForm.key_name}
                   onChange={(e) => setMemForm({ ...memForm, key_name: e.target.value })}
-                  placeholder="Key (e.g., Core Skills)"
+                  placeholder="Key (e.g., Full Name)"
                   className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white"
                 />
                 <input
@@ -775,7 +1412,7 @@ export default function App() {
             </div>
           )}
 
-          {/* 11. TASK HISTORY / AUDIT LOG */}
+          {/* 11. TASK HISTORY */}
           {activeTab === "history" && (
             <div className="max-w-5xl mx-auto space-y-2.5">
               {logs.map((log) => (

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Dict, List
 
+from agents.browser_agent import browse_webpage
+from agents.file_context import list_authorized_folders, list_documents
 from agents.job_hunter import USER_JOB_PROFILE, list_jobs
 from database import get_db, rows_to_dicts, utc_now
 
@@ -14,16 +17,16 @@ AGENTS_REGISTRY: List[Dict[str, Any]] = [
         "name": "AI Job Hunter",
         "priority": 1,
         "status": "active",
-        "phase": "Phase 1 Live (Full Automation in Phase 4-5)",
-        "description": "Searches, scores, tracks, and prepares applications for Dubai Associate Consultant roles using your real resume.",
+        "phase": "Active (Resume Upload + Scoring + Tracking)",
+        "description": "Scores, tracks, and prepares applications for Dubai Associate Consultant roles using your uploaded resume.",
     },
     {
         "id": "browser_agent",
         "name": "Intelligent Browser Agent",
         "priority": 2,
-        "status": "planned",
-        "phase": "Phase 3 (Playwright)",
-        "description": "Navigates websites semantically, extracts DOM content, and manages authorized sessions without bypassing security.",
+        "status": "active",
+        "phase": "Active (Playwright Chromium + Form Auto-Fill)",
+        "description": "Opens live websites, captures screenshots, extracts text, detects form fields, and fills forms under Level 2/3 guardrails.",
     },
     {
         "id": "research_agent",
@@ -59,11 +62,11 @@ AGENTS_REGISTRY: List[Dict[str, Any]] = [
     },
     {
         "id": "memory_agent",
-        "name": "Memory Agent",
+        "name": "Memory & File Context Agent",
         "priority": 7,
         "status": "active",
-        "phase": "Phase 1 Live (Vector Upgrade in Phase 2)",
-        "description": "Stores your preferences, profile, decisions, and feedback in SQLite with full inspect/delete controls.",
+        "phase": "Active (SQLite + Uploads + Authorized Mac Files)",
+        "description": "Stores your preferences, uploaded resumes/docs, and reads explicitly authorized folders on your Mac.",
     },
 ]
 
@@ -73,11 +76,10 @@ PERMISSION_LEVELS: List[Dict[str, Any]] = [
         "name": "Automatic",
         "policy": "Runs automatically in both Assistant and Autonomous modes.",
         "actions": [
-            "Browse public websites",
+            "Browse public websites & capture screenshots",
             "Read public information & research",
-            "Analyze documents & compare jobs",
-            "Generate reports & draft tailored resumes",
-            "Organize files in designated folders",
+            "Analyze uploaded documents & authorized local files",
+            "Compare jobs, generate reports & draft tailored resumes",
         ],
     },
     {
@@ -86,22 +88,20 @@ PERMISSION_LEVELS: List[Dict[str, Any]] = [
         "policy": "Runs independently in Autonomous Mode; asks in Assistant Mode.",
         "actions": [
             "Navigate authenticated websites",
-            "Fill online application forms",
+            "Fill online application & profile forms (preview without submitting)",
             "Upload approved documents",
-            "Manage permitted browser sessions",
-            "Update task records & predefined workflows",
+            "Update task records & authorize/revoke local folders",
         ],
     },
     {
         "level": 3,
         "name": "Confirmation Required",
-        "policy": "Pauses and requests confirmation before execution.",
+        "policy": "Pauses and requests explicit confirmation before execution.",
         "actions": [
-            "Submit job applications (unless covered by an explicit policy)",
+            "Submit web forms or job applications",
             "Send external emails or messages",
             "Create accounts with terms/commitments",
-            "Modify account settings",
-            "Share personal documents externally",
+            "Modify account settings or share personal files externally",
         ],
     },
     {
@@ -110,7 +110,7 @@ PERMISSION_LEVELS: List[Dict[str, Any]] = [
         "policy": "Hard-blocked until explicit human approval is granted.",
         "actions": [
             "Payments, purchases & financial transactions",
-            "Password or security changes",
+            "Password, OTP/2FA, or security changes",
             "Irreversible account deletion",
             "Legally binding commitments",
         ],
@@ -124,48 +124,102 @@ def get_autonomy_mode() -> str:
         return row["value"] if row else "assistant"
 
 
-def handle_user_command(user_message: str) -> Dict[str, Any]:
-    """Process a natural-language instruction through the Phase 1 Orchestrator."""
+def _extract_domain_or_url(text: str) -> str:
+    """Detect a URL or domain name in a user command."""
+    match = re.search(r"(?:https?://)?([a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:/[^\s\"'<>]*)?)", text)
+    return match.group(0) if match else ""
+
+
+async def handle_user_command(user_message: str) -> Dict[str, Any]:
+    """Process a natural-language instruction through the Central Orchestrator."""
     now = utc_now()
     text = user_message.strip()
     lower = text.lower()
     mode = get_autonomy_mode()
 
-    # Step 1-6: Intent classification & agent selection (local Ollama LLM replaces this router in Phase 2)
-    if any(k in lower for k in ["job", "dubai", "consultant", "resume", "cv", "apply", "application"]):
+    detected_url = _extract_domain_or_url(text)
+
+    # 1. Live Playwright Web Browsing & Form Inspection
+    if detected_url and any(
+        k in lower for k in ["browse", "open", "visit", "scrape", "check", "form", "fill", "website", "site", "url"]
+    ):
+        agent_name = "Intelligent Browser Agent"
+        permission_level = 1
+        steps = [
+            f"Validate target URL ({detected_url}) and check Level 1 browsing permission",
+            "Launch headless Chromium via Playwright",
+            "Extract visible content, links, and interactive form fields",
+            "Capture live screenshot and log session in SQLite",
+        ]
+        try:
+            result = await browse_webpage(detected_url)
+            field_list = ", ".join(f["label"] for f in result["fields"][:8]) or "None detected"
+            security_note = ""
+            if result["has_password_field"] or result["has_captcha"]:
+                security_note = (
+                    "\nSecurity Notice: Login/password or CAPTCHA detected — "
+                    "the agent will never bypass security controls or enter passwords."
+                )
+            reply = (
+                f"[Intelligent Browser Agent | Playwright Live]\n"
+                f"Visited: {result['url']}\n"
+                f"Page Title: {result['page_title']}\n"
+                f"Form Fields Detected ({len(result['fields'])}): {field_list}\n\n"
+                f"Page Summary:\n{result['summary'][:600]}...{security_note}\n\n"
+                f"Open the **Browser Activity** tab to view the live screenshot and auto-fill detected form fields."
+            )
+        except Exception as exc:
+            reply = (
+                f"[Intelligent Browser Agent | Error]\n"
+                f"Could not open '{detected_url}': {exc}\n"
+                f"Check that the URL is reachable and try again from the **Browser Activity** tab."
+            )
+
+    # 2. Local Computer Files & Uploaded Context
+    elif any(k in lower for k in ["file", "folder", "upload", "document", "computer", "mac", "local", "context"]):
+        agent_name = "Memory & File Context Agent"
+        permission_level = 1
+        docs = list_documents()
+        folders = list_authorized_folders()
+        steps = [
+            "Query uploaded documents and pasted context in SQLite",
+            "Check explicitly authorized local Mac folders",
+            "Report available files and next actions",
+        ]
+        doc_lines = [f"• {d['filename']} ({d['char_count']} chars{' — Resume' if d['is_resume'] else ''})" for d in docs[:6]]
+        folder_lines = [f"• {f['label']}: {f['folder_path']}" for f in folders[:6]]
+        reply = (
+            f"[Memory & File Context Agent | Level 1 Automatic]\n"
+            f"Uploaded Files & Context ({len(docs)}):\n"
+            + ("\n".join(doc_lines) if doc_lines else "• None uploaded yet — click the paperclip icon below or open Files & Context.")
+            + f"\n\nAuthorized Local Mac Folders ({len(folders)}):\n"
+            + ("\n".join(folder_lines) if folder_lines else "• None authorized yet.")
+            + "\n\nOpen the **Files & Context** tab to upload PDFs/DOCX/text, paste context, or authorize/browse any folder on your Mac."
+        )
+
+    # 3. AI Job Hunter
+    elif any(k in lower for k in ["job", "dubai", "consultant", "resume", "cv", "apply", "application"]):
         agent_name = "AI Job Hunter"
         permission_level = 3 if "submit" in lower or "apply" in lower else 1
         jobs = list_jobs()
+        docs = [d for d in list_documents() if d["is_resume"]]
+        resume_status = docs[0]["filename"] if docs else "Not uploaded yet (upload in Job Hunter or click paperclip)"
         steps = [
-            "Understand instruction & retrieve Dubai job preferences from Memory Agent",
+            "Retrieve Dubai job preferences and uploaded resume from Memory Agent",
             "Inspect tracked opportunities & check for duplicate applications",
             "Verify permission level before any external submission (Level 3 guard)",
             "Present structured status & next actionable steps",
         ]
-        if permission_level == 3:
-            reply = (
-                f"[AI Job Hunter | Mode: {mode.upper()} | Level 3 Guardrail Active]\n"
-                f"I have prepared the workflow for your request: \"{text}\".\n\n"
-                f"Current Profile Context (from Memory):\n"
-                f"• Target: {USER_JOB_PROFILE['target_role']} in {USER_JOB_PROFILE['target_location']}\n"
-                f"• Authorization: {USER_JOB_PROFILE['uae_work_authorization']} | Availability: {USER_JOB_PROFILE['availability']}\n"
-                f"• Tracked Opportunities: {len(jobs)}\n\n"
-                f"Safety Check: Submitting job applications is a Level 3 action (Confirmation Required). "
-                f"You can add & score target jobs in the **Job Hunter** tab now, and once we connect Ollama (Phase 2) "
-                f"and Playwright (Phase 3), I will automate discovery, tailoring, and form filling for your approval."
-            )
-        else:
-            reply = (
-                f"[AI Job Hunter | Level 1 Automatic]\n"
-                f"Loaded your Dubai job-search profile from SQLite memory:\n"
-                f"• Role: {USER_JOB_PROFILE['target_role']} (and related consulting/analyst roles)\n"
-                f"• Location: {USER_JOB_PROFILE['target_location']} (Relocating from {USER_JOB_PROFILE['current_location']})\n"
-                f"• Work Authorization: {USER_JOB_PROFILE['uae_work_authorization']}\n"
-                f"• Availability: {USER_JOB_PROFILE['availability']} | Salary: {USER_JOB_PROFILE['salary']}\n"
-                f"• Tracked Opportunities: {len(jobs)}\n\n"
-                f"Open the **Job Hunter** tab on the left to add opportunities, run instant match scoring, "
-                f"check for duplicates, and track application status."
-            )
+        reply = (
+            f"[AI Job Hunter | Mode: {mode.upper()} | Level {permission_level}]\n"
+            f"• Target: {USER_JOB_PROFILE['target_role']} in {USER_JOB_PROFILE['target_location']}\n"
+            f"• Authorization: {USER_JOB_PROFILE['uae_work_authorization']} | Availability: {USER_JOB_PROFILE['availability']}\n"
+            f"• Active Resume: {resume_status}\n"
+            f"• Tracked Opportunities: {len(jobs)}\n\n"
+            f"Use the **Job Hunter** tab to upload your resume & score jobs, or open **Browser Activity** to inspect and auto-fill application forms."
+        )
+
+    # 4. Permissions & Security
     elif any(k in lower for k in ["permission", "security", "mode", "autonomous", "assistant", "approval"]):
         agent_name = "Central Orchestrator"
         permission_level = 1
@@ -176,14 +230,16 @@ def handle_user_command(user_message: str) -> Dict[str, Any]:
         ]
         reply = (
             f"[Security & Permissions | Current Mode: {mode.upper()}]\n"
-            f"• Level 1 (Automatic): Public browsing, research, job comparison, draft CVs\n"
-            f"• Level 2 (Pre-Authorized): Authenticated navigation, form filling, approved uploads\n"
-            f"• Level 3 (Confirmation Required): Submitting applications, sending emails, external sharing\n"
-            f"• Level 4 (Explicit Approval Always): Payments, password/security changes, deletions\n\n"
-            f"You can switch between Assistant Mode and Autonomous Mode in the **Permissions & Security** tab."
+            f"• Level 1 (Automatic): Public browsing, screenshots, reading uploaded/authorized files, job scoring\n"
+            f"• Level 2 (Pre-Authorized): Filling form fields (preview), authorizing local folders, updating records\n"
+            f"• Level 3 (Confirmation Required): Submitting forms/applications, sending emails, external sharing\n"
+            f"• Level 4 (Explicit Approval Always): Payments, passwords/OTP, deletions\n\n"
+            f"Switch modes anytime in the **Permissions** tab."
         )
+
+    # 5. Memory Inspection
     elif any(k in lower for k in ["memory", "remember", "profile", "preference"]):
-        agent_name = "Memory Agent"
+        agent_name = "Memory & File Context Agent"
         permission_level = 1
         with get_db() as conn:
             memories = rows_to_dicts(conn.execute("SELECT * FROM memory_entries ORDER BY category, id").fetchall())
@@ -191,26 +247,14 @@ def handle_user_command(user_message: str) -> Dict[str, Any]:
             "Query SQLite memory_entries table",
             "Summarize stored personal context",
         ]
-        summary_lines = [f"• {m['key_name']}: {m['value']}" for m in memories[:7]]
+        summary_lines = [f"• {m['key_name']}: {m['value']}" for m in memories[:8]]
         reply = (
             f"[Memory Agent | {len(memories)} Records Stored]\n"
             + "\n".join(summary_lines)
-            + "\n\nInspect, add, or delete any record anytime in the **Memory Management** tab."
+            + "\n\nEdit or add details in **Memory**, or upload files in **Files & Context**."
         )
-    elif any(k in lower for k in ["agent", "status", "phase", "roadmap"]):
-        agent_name = "Central Orchestrator"
-        permission_level = 1
-        steps = [
-            "Check registered agents and current milestone status",
-            "Report active vs. upcoming capabilities",
-        ]
-        reply = (
-            "[System Status — Phase 1 Foundation Complete]\n"
-            "• Active Now: Central Orchestrator, AI Job Hunter (v1), Memory Agent (SQLite), 4-Level Permission Guardrails\n"
-            "• Next Up (Phase 2): Connect Ollama local LLM on your MacBook Air M1 for true natural-language reasoning & planning\n"
-            "• Phase 3: Playwright Intelligent Browser Agent\n"
-            "• Phase 4-5: Resume ingestion, live portal job hunting, and approved form automation"
-        )
+
+    # 6. General Fallback
     else:
         agent_name = "Central Orchestrator"
         permission_level = 1
@@ -222,13 +266,14 @@ def handle_user_command(user_message: str) -> Dict[str, Any]:
         ]
         reply = (
             f"[Central Orchestrator | Mode: {mode.upper()}]\n"
-            f"Instruction received and logged: \"{text}\"\n\n"
-            f"In Phase 1, your full-stack pipeline (React Command Center -> FastAPI -> SQLite -> Agent Router) is live and verified. "
-            f"In Phase 2, we will plug in Ollama locally on your MacBook Air M1 so every free-form instruction gets full AI reasoning and multi-step planning.\n\n"
-            f"Meanwhile, try commands about **Dubai jobs**, **memory**, **permissions**, or **agent status**."
+            f"Instruction logged: \"{text}\"\n\n"
+            f"Live capabilities you can use right now:\n"
+            f"• Upload a file or paste context using the paperclip icon or **Files & Context** tab\n"
+            f"• Say \"Browse httpbin.org/forms/post\" to test real Playwright browsing & form auto-fill\n"
+            f"• Say \"List my authorized local files\" to inspect folders on your Mac\n"
+            f"• Say \"Show my Dubai job profile\" to review tracked roles"
         )
 
-    # Persist user message, task, activity log, and assistant response
     with get_db() as conn:
         task_cur = conn.execute(
             """

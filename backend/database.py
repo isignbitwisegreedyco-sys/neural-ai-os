@@ -9,7 +9,10 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Generator, List
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+UPLOADS_DIR = os.path.join(DATA_DIR, "uploads")
+SCREENSHOTS_DIR = os.path.join(DATA_DIR, "screenshots")
 DB_PATH = os.path.join(DATA_DIR, "agent.db")
+DEFAULT_AUTHORIZED_FOLDER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def utc_now() -> str:
@@ -17,8 +20,11 @@ def utc_now() -> str:
 
 
 def init_db() -> None:
-    """Create tables if they do not exist and seed initial Phase 1 defaults."""
+    """Create tables if they do not exist and seed initial defaults."""
     os.makedirs(DATA_DIR, exist_ok=True)
+    os.makedirs(UPLOADS_DIR, exist_ok=True)
+    os.makedirs(SCREENSHOTS_DIR, exist_ok=True)
+
     with get_db() as conn:
         conn.executescript(
             """
@@ -82,10 +88,38 @@ def init_db() -> None:
                 value TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS documents (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                filename TEXT NOT NULL,
+                doc_type TEXT NOT NULL DEFAULT 'context',
+                file_path TEXT DEFAULT '',
+                char_count INTEGER NOT NULL DEFAULT 0,
+                extracted_text TEXT NOT NULL DEFAULT '',
+                is_resume INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS authorized_folders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                folder_path TEXT NOT NULL UNIQUE,
+                label TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS browser_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                url TEXT NOT NULL,
+                page_title TEXT DEFAULT '',
+                extracted_summary TEXT DEFAULT '',
+                detected_fields_json TEXT DEFAULT '[]',
+                screenshot_filename TEXT DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'completed',
+                created_at TEXT NOT NULL
+            );
             """
         )
 
-        # Seed default settings
         now = utc_now()
         default_settings = [
             ("autonomy_mode", "assistant"),
@@ -93,12 +127,22 @@ def init_db() -> None:
             ("ollama_model", "llama3.2"),
             ("target_location", "Dubai, UAE"),
             ("target_role", "Associate Consultant"),
+            ("browser_engine", "Playwright Chromium (Active)"),
         ]
         for key, value in default_settings:
             conn.execute(
                 "INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
                 (key, value, now),
             )
+
+        # Seed default authorized local folder (the project repo itself)
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO authorized_folders (folder_path, label, created_at)
+            VALUES (?, ?, ?)
+            """,
+            (DEFAULT_AUTHORIZED_FOLDER, "Personal AI Agent Project", now),
+        )
 
         # Seed initial personal job-search preferences into Memory Agent
         default_memories = [
@@ -116,7 +160,6 @@ def init_db() -> None:
                 (category, key_name, value, now),
             )
 
-        # Seed welcome message once if conversation is empty
         count = conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
         if count == 0:
             conn.execute(
@@ -127,13 +170,13 @@ def init_db() -> None:
                 (
                     "assistant",
                     (
-                        "Phase 1 Command Center is online. Your FastAPI backend, SQLite memory, "
-                        "4-level permission guardrails, and AI Job Hunter module are active.\n\n"
-                        "Try asking me:\n"
-                        "• \"Show my Dubai job search profile and tracked roles\"\n"
-                        "• \"Plan how to hunt Associate Consultant jobs in Dubai\"\n"
-                        "• \"Check my current permission levels\"\n"
-                        "• \"What agents are ready right now?\""
+                        "Command Center is online with File Upload, Context Ingestion, "
+                        "Authorized Local Mac File Access, and the Playwright Intelligent Browser Agent.\n\n"
+                        "Try these right now:\n"
+                        "• Click the paperclip icon below to upload your Resume (PDF/DOCX/TXT) or paste context\n"
+                        "• Open 'Browser Activity' to browse a webpage, detect form fields, and auto-fill forms\n"
+                        "• Open 'Local Files' to authorize folders on your Mac so I can read files when you ask\n"
+                        "• Type: \"Browse example.com\" or \"List my authorized local files\""
                     ),
                     "Central Orchestrator",
                     now,
@@ -149,7 +192,7 @@ def init_db() -> None:
                     "System Bootstrap",
                     1,
                     "success",
-                    "Initialized SQLite database, default memory entries, and 4-level permission matrix.",
+                    "Initialized SQLite database, file context store, authorized folders, and Playwright Browser Agent.",
                     now,
                 ),
             )
