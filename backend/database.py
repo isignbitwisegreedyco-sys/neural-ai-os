@@ -117,17 +117,28 @@ def init_db() -> None:
                 status TEXT NOT NULL DEFAULT 'completed',
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS evolutions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                prompt TEXT NOT NULL,
+                target_file TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                code_patch TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'proposed',
+                git_commit TEXT DEFAULT '',
+                created_at TEXT NOT NULL
+            );
             """
         )
 
         now = utc_now()
         default_settings = [
             ("autonomy_mode", "assistant"),
-            ("llm_provider", "phase1-rule-router (Ollama ready in Phase 2)"),
+            ("llm_provider", "Neural Self-Evolve Engine (Ollama Auto-Detect)"),
             ("ollama_model", "llama3.2"),
             ("target_location", "Dubai, UAE"),
             ("target_role", "Associate Consultant"),
-            ("browser_engine", "Playwright Chromium (Active)"),
+            ("browser_engine", "Playwright Chromium + HTTP Fallback"),
         ]
         for key, value in default_settings:
             conn.execute(
@@ -135,7 +146,6 @@ def init_db() -> None:
                 (key, value, now),
             )
 
-        # Seed default authorized local folder (the project repo itself)
         conn.execute(
             """
             INSERT OR IGNORE INTO authorized_folders (folder_path, label, created_at)
@@ -144,7 +154,6 @@ def init_db() -> None:
             (DEFAULT_AUTHORIZED_FOLDER, "Personal AI Agent Project", now),
         )
 
-        # Seed initial personal job-search preferences into Memory Agent
         default_memories = [
             ("job_preferences", "Target Location", "Dubai, UAE (Open to relocation from India)"),
             ("job_preferences", "Target Role", "Associate Consultant and related roles"),
@@ -170,29 +179,16 @@ def init_db() -> None:
                 (
                     "assistant",
                     (
-                        "Command Center is online with File Upload, Context Ingestion, "
-                        "Authorized Local Mac File Access, and the Playwright Intelligent Browser Agent.\n\n"
-                        "Try these right now:\n"
-                        "• Click the paperclip icon below to upload your Resume (PDF/DOCX/TXT) or paste context\n"
-                        "• Open 'Browser Activity' to browse a webpage, detect form fields, and auto-fill forms\n"
-                        "• Open 'Local Files' to authorize folders on your Mac so I can read files when you ask\n"
-                        "• Type: \"Browse example.com\" or \"List my authorized local files\""
+                        "Welcome to your redesigned Neural AI OS.\n\n"
+                        "Everything is organized into 6 clean workspaces on the left:\n"
+                        "• Neural Chat — Give natural-language commands or attach files\n"
+                        "• Self-Evolve Studio — Run live bug diagnostics, Auto-Heal, and evolve new features from a prompt\n"
+                        "• Job Hunter — Upload your resume and score/track Dubai Associate Consultant roles\n"
+                        "• Browser & Forms — Browse websites, detect form fields, and auto-fill safely\n"
+                        "• Files & Mac — Upload PDFs/DOCX/notes or browse authorized local Mac folders\n"
+                        "• Memory & Safety — Manage memory, Assistant/Autonomous mode, and audit logs"
                     ),
                     "Central Orchestrator",
-                    now,
-                ),
-            )
-            conn.execute(
-                """
-                INSERT INTO activity_logs (agent_name, action, permission_level, status, details, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    "Central Orchestrator",
-                    "System Bootstrap",
-                    1,
-                    "success",
-                    "Initialized SQLite database, file context store, authorized folders, and Playwright Browser Agent.",
                     now,
                 ),
             )

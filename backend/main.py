@@ -1,15 +1,16 @@
-"""FastAPI Backend for the Personal Autonomous AI Agent."""
+"""FastAPI Backend for the Personal Autonomous AI Agent (Neural Self-Evolving OS)."""
 
 from __future__ import annotations
 
 import os
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from agents import custom_plugins
 from agents.browser_agent import browse_webpage, fill_form_on_webpage, list_browser_sessions
 from agents.file_context import (
     add_authorized_folder,
@@ -29,12 +30,19 @@ from agents.orchestrator import (
     get_autonomy_mode,
     handle_user_command,
 )
+from agents.self_evolve import (
+    apply_evolution,
+    list_evolutions,
+    propose_evolution,
+    run_auto_heal,
+    run_diagnostics,
+)
 from database import SCREENSHOTS_DIR, get_db, init_db, rows_to_dicts, utc_now
 
 app = FastAPI(
-    title="Personal Autonomous AI Agent API",
-    version="0.2.0",
-    description="Local FastAPI + SQLite + Playwright + File Context backend for your Personal Autonomous AI Agent.",
+    title="Personal Autonomous AI Agent — Neural OS API",
+    version="0.3.0",
+    description="Self-Evolving Local AI Assistant with File Context, Playwright Browser Automation, and Auto-Heal Diagnostics.",
 )
 
 app.add_middleware(
@@ -44,6 +52,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Mount hot-pluggable self-evolved features router
+app.include_router(custom_plugins.router)
 
 
 @app.on_event("startup")
@@ -109,6 +120,10 @@ class FillFormRequest(BaseModel):
     confirm_level3: bool = False
 
 
+class EvolvePromptRequest(BaseModel):
+    prompt: str = Field(..., min_length=3, max_length=2000)
+
+
 # ---------- Core Endpoints ----------
 
 
@@ -119,9 +134,10 @@ def health_check() -> Dict[str, Any]:
         task_count = conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
         job_count = conn.execute("SELECT COUNT(*) FROM job_applications").fetchone()[0]
         doc_count = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+        evo_count = conn.execute("SELECT COUNT(*) FROM evolutions").fetchone()[0]
     return {
         "status": "online",
-        "phase": "Phase 1 + File Context + Playwright Browser Agent",
+        "phase": "Neural OS v0.3 — Self-Evolving & Auto-Heal Ready",
         "autonomy_mode": get_autonomy_mode(),
         "database": "sqlite (connected)",
         "counts": {
@@ -129,6 +145,7 @@ def health_check() -> Dict[str, Any]:
             "tasks": task_count,
             "jobs": job_count,
             "documents": doc_count,
+            "evolutions": evo_count,
         },
     }
 
@@ -155,6 +172,42 @@ def get_tasks() -> Dict[str, Any]:
 @app.get("/api/agents")
 def get_agents() -> Dict[str, Any]:
     return {"agents": AGENTS_REGISTRY}
+
+
+# ---------- Neural Self-Evolution & Auto-Heal Endpoints ----------
+
+
+@app.get("/api/evolve/diagnostics")
+def get_diagnostics() -> Dict[str, Any]:
+    return run_diagnostics()
+
+
+@app.post("/api/evolve/heal")
+def post_auto_heal() -> Dict[str, Any]:
+    return run_auto_heal()
+
+
+@app.get("/api/evolve/list")
+def get_evolutions() -> Dict[str, Any]:
+    return {"evolutions": list_evolutions()}
+
+
+@app.post("/api/evolve/propose")
+def post_propose_evolution(payload: EvolvePromptRequest) -> Dict[str, Any]:
+    try:
+        return {"evolution": propose_evolution(payload.prompt)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/evolve/apply/{evo_id}")
+def post_apply_evolution(evo_id: int) -> Dict[str, Any]:
+    try:
+        return apply_evolution(evo_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 # ---------- File Upload & Pasted Context Endpoints ----------
@@ -246,7 +299,7 @@ def read_local(payload: ReadLocalFileRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-# ---------- Intelligent Browser Agent Endpoints (Playwright) ----------
+# ---------- Intelligent Browser Agent Endpoints ----------
 
 
 @app.get("/api/browser/sessions")
