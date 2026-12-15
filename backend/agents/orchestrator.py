@@ -255,25 +255,38 @@ async def handle_user_command(user_message: str) -> Dict[str, Any]:
             + "\n\nEdit or add details in **Memory**, or upload files in **Files & Context**."
         )
 
-    # 6. General Fallback
+    # 6. Local Neural Brain (Ollama) with Deterministic Fallback
     else:
-        agent_name = "Central Orchestrator"
-        permission_level = 1
-        steps = [
-            "Parse natural-language command",
-            "Retrieve context from Memory Agent",
-            "Verify Level 1 authorization",
-            "Log execution in SQLite task history",
-        ]
-        reply = (
-            f"[Central Orchestrator | Mode: {mode.upper()}]\n"
-            f"Instruction logged: \"{text}\"\n\n"
-            f"Live capabilities you can use right now:\n"
-            f"• Upload a file or paste context using the paperclip icon or **Files & Context** tab\n"
-            f"• Say \"Browse httpbin.org/forms/post\" to test real Playwright browsing & form auto-fill\n"
-            f"• Say \"List my authorized local files\" to inspect folders on your Mac\n"
-            f"• Say \"Show my Dubai job profile\" to review tracked roles"
-        )
+        ollama_res = generate_ollama_reply(text)
+        if ollama_res:
+            agent_name = f"Neural Brain ({ollama_res['model']})"
+            permission_level = 1
+            steps = [
+                "Load personal memory & uploaded resume context from SQLite",
+                f"Query local Ollama model ({ollama_res['model']}) on MacBook Air M1",
+                "Verify response against 4-level permission guardrails",
+                "Save conversation & task history in SQLite",
+            ]
+            reply = ollama_res["reply"]
+        else:
+            agent_name = "Central Orchestrator"
+            permission_level = 1
+            steps = [
+                "Parse natural-language command",
+                "Retrieve context from Memory Agent",
+                "Verify Level 1 authorization",
+                "Log execution in SQLite task history",
+            ]
+            reply = (
+                f"[Central Orchestrator | Mode: {mode.upper()}]\n"
+                f"Instruction logged: \"{text}\"\n\n"
+                f"Local Ollama Brain is wired and ready on port 11434 — once you install & start Ollama "
+                f"(`ollama pull llama3.2`), I will answer every free-form question locally using your uploaded resume and memory.\n\n"
+                f"Live tools ready right now:\n"
+                f"• Attach a file or open **Files & Mac** to upload PDFs/DOCX or browse Mac folders\n"
+                f"• Open **Self-Evolve** to scan diagnostics, Auto-Heal, or generate new features from a prompt\n"
+                f"• Say \"Browse httpbin.org/forms/post\" to inspect and auto-fill web forms"
+            )
 
     with get_db() as conn:
         task_cur = conn.execute(
