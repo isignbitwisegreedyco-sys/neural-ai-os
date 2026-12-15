@@ -1,5 +1,7 @@
 # Personal Autonomous AI Agent — Neural AI OS
 
+**Live Web App:** https://isignbitwisegreedyco-sys.github.io/neural-ai-os/
+
 > A commercial-grade, local-first, self-evolving Autonomous AI Assistant built on a **100% free, open-source stack**. Combines a sleek 6-tab React Command Center, FastAPI + SQLite backend, File & Resume Ingestion, Authorized Local Folder Access, Playwright Web Browsing & Form Auto-Fill, a Neural Self-Evolve & Auto-Heal Studio, and local Ollama LLM integration under a strict 4-level permission system.
 
 ## Key Capabilities (Implemented & Verified)
