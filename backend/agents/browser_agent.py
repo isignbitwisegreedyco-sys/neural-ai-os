@@ -1,10 +1,14 @@
-"""Agent 2: Intelligent Browser Agent powered by Playwright (Phase 3)."""
+"""Agent 2: Intelligent Browser Agent powered by Playwright with automatic HTTP fallback."""
 
 from __future__ import annotations
 
 import json
 import os
-from typing import Any, Dict, List
+import re
+import urllib.parse
+import urllib.request
+from html.parser import HTMLParser
+from typing import Any, Dict, List, Tuple
 
 from playwright.async_api import async_playwright
 
@@ -23,84 +27,208 @@ def normalize_url(raw_url: str) -> str:
     return url
 
 
+class _SimpleHTMLInspector(HTMLParser):
+    """Lightweight fallback parser when headless Chromium cannot spawn in a restricted sandbox."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.in_title = False
+        self.in_script_or_style = False
+        self.title_parts: List[str] = []
+        self.text_parts: List[str] = []
+        self.fields: List[Dict[str, Any]] = []
+        self.links: List[Dict[str, str]] = []
+        self.has_password = False
+        self.has_captcha = False
+        self.form_action = ""
+        self.form_method = "POST"
+        self._current_link_href = ""
+        self._current_link_text: List[str] = []
+
+    def handle_starttag(self, tag: str, attrs: List[Tuple[str, str]]) -> None:
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        t = tag.lower()
+        if t == "title":
+            self.in_title = True
+        elif t in {"script", "style", "noscript"}:
+            self.in_script_or_style = True
+        elif t == "form" and not self.form_action:
+            self.form_action = attr_map.get("action", "")
+            self.form_method = (attr_map.get("method", "POST") or "POST").upper()
+        elif t == "a" and attr_map.get("href"):
+            self._current_link_href = attr_map["href"]
+            self._current_link_text = []
+        elif t == "iframe":
+            src = attr_map.get("src", "").lower()
+            if "captcha" in src or "recaptcha" in src:
+                self.has_captcha = True
+        elif t in {"input", "textarea", "select"}:
+            ftype = (attr_map.get("type") or t).lower()
+            if ftype == "hidden":
+                return
+            if ftype == "password":
+                self.has_password = True
+                return
+            name = attr_map.get("name", "")
+            fid = attr_map.get("id", "")
+            placeholder = attr_map.get("placeholder", "")
+            selector = f"#{fid}" if fid else (f'{t}[name="{name}"]' if name else "")
+            if not selector or len(self.fields) >= 25:
+                return
+            if any(f["selector"] == selector for f in self.fields):
+                return
+            self.fields.append(
+                {
+                    "selector": selector,
+                    "tag": t,
+                    "type": ftype,
+                    "name": name,
+                    "id": fid,
+                    "label": placeholder or name or fid,
+                    "placeholder": placeholder,
+                    "required": "required" in attr_map,
+                }
+            )
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t == "title":
+            self.in_title = False
+        elif t in {"script", "style", "noscript"}:
+            self.in_script_or_style = False
+        elif t == "a" and self._current_link_href:
+            txt = " ".join(self._current_link_text).strip()[:60]
+            if txt and len(self.links) < 12:
+                self.links.append({"text": txt, "href": self._current_link_href})
+            self._current_link_href = ""
+            self._current_link_text = []
+
+    def handle_data(self, data: str) -> None:
+        clean = data.strip()
+        if not clean:
+            return
+        if self.in_title:
+            self.title_parts.append(clean)
+        elif not self.in_script_or_style:
+            self.text_parts.append(clean)
+        if self._current_link_href:
+            self._current_link_text.append(clean)
+
+
+def _fallback_http_browse(url: str) -> Dict[str, Any]:
+    req = urllib.request.Request(url, headers={"User-Agent": "PersonalAIAgent/0.2"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        final_url = resp.geturl()
+        html = resp.read().decode("utf-8", errors="replace")
+
+    parser = _SimpleHTMLInspector()
+    parser.feed(html)
+    title = " ".join(parser.title_parts).strip() or final_url
+    summary = re.sub(r"\s+", " ", " ".join(parser.text_parts)).strip()[:3000]
+    return {
+        "final_url": final_url,
+        "page_title": title,
+        "cleanText": summary,
+        "fields": parser.fields,
+        "links": parser.links,
+        "hasPassword": parser.has_password,
+        "hasCaptcha": parser.has_captcha,
+        "form_action": parser.form_action,
+        "form_method": parser.form_method,
+    }
+
+
 async def browse_webpage(raw_url: str) -> Dict[str, Any]:
-    """Open a webpage in headless Chromium, extract content, detect form fields, and capture a screenshot."""
+    """Open a webpage with Playwright Chromium (with lightweight HTTP fallback if sandboxed)."""
     url = normalize_url(raw_url)
     os.makedirs(SCREENSHOTS_DIR, exist_ok=True)
     now = utc_now()
     ts = now.replace(":", "-").replace(".", "-")
     screenshot_name = f"visit_{ts}.png"
     screenshot_path = os.path.join(SCREENSHOTS_DIR, screenshot_name)
+    engine_used = "Playwright Chromium"
 
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True)
-        context = await browser.new_context(viewport={"width": 1280, "height": 800})
-        page = await context.new_page()
-        try:
-            await page.goto(url, wait_until="domcontentloaded", timeout=25000)
-            await page.wait_for_timeout(1200)
-
-            page_title = await page.title()
-            final_url = page.url
-
-            extracted = await page.evaluate(
-                """() => {
-                    const bodyText = (document.body && document.body.innerText) ? document.body.innerText : "";
-                    const cleanText = bodyText.replace(/\\s+/g, " ").trim().slice(0, 3000);
-
-                    const inputs = Array.from(document.querySelectorAll("input, textarea, select"));
-                    const fields = [];
-                    let hasPassword = false;
-
-                    for (const el of inputs) {
-                        const type = (el.getAttribute("type") || el.tagName.toLowerCase()).toLowerCase();
-                        if (type === "hidden") continue;
-                        if (type === "password") {
-                            hasPassword = true;
-                            continue;
-                        }
-                        const name = el.getAttribute("name") || "";
-                        const id = el.getAttribute("id") || "";
-                        const placeholder = el.getAttribute("placeholder") || "";
-                        let labelText = "";
-                        if (id) {
-                            const lbl = document.querySelector(`label[for="${CSS.escape(id)}"]`);
-                            if (lbl) labelText = lbl.innerText.trim();
-                        }
-                        if (!labelText && el.closest("label")) {
-                            labelText = el.closest("label").innerText.trim();
-                        }
-                        const selector = id
-                            ? `#${id}`
-                            : (name ? `${el.tagName.toLowerCase()}[name="${name}"]` : "");
-                        if (!selector) continue;
-
-                        fields.push({
-                            selector,
-                            tag: el.tagName.toLowerCase(),
-                            type,
-                            name,
-                            id,
-                            label: labelText || placeholder || name || id,
-                            placeholder,
-                            required: !!el.required
-                        });
-                        if (fields.length >= 25) break;
-                    }
-
-                    const hasCaptcha = !!document.querySelector('iframe[src*="captcha"], iframe[src*="recaptcha"], .g-recaptcha, .h-captcha');
-                    const links = Array.from(document.querySelectorAll("a[href]"))
-                        .map(a => ({ text: (a.innerText || "").trim().slice(0, 60), href: a.href }))
-                        .filter(l => l.text && l.href)
-                        .slice(0, 12);
-
-                    return { cleanText, fields, hasPassword, hasCaptcha, links };
-                }"""
+    try:
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(
+                headless=True,
+                args=["--no-sandbox", "--disable-gpu"],
             )
+            context = await browser.new_context(viewport={"width": 1280, "height": 800})
+            page = await context.new_page()
+            try:
+                await page.goto(url, wait_until="domcontentloaded", timeout=25000)
+                await page.wait_for_timeout(1200)
 
-            await page.screenshot(path=screenshot_path, full_page=False)
-        finally:
-            await browser.close()
+                page_title = await page.title()
+                final_url = page.url
+
+                extracted = await page.evaluate(
+                    """() => {
+                        const bodyText = (document.body && document.body.innerText) ? document.body.innerText : "";
+                        const cleanText = bodyText.replace(/\\s+/g, " ").trim().slice(0, 3000);
+
+                        const inputs = Array.from(document.querySelectorAll("input, textarea, select"));
+                        const fields = [];
+                        let hasPassword = false;
+
+                        for (const el of inputs) {
+                            const type = (el.getAttribute("type") || el.tagName.toLowerCase()).toLowerCase();
+                            if (type === "hidden") continue;
+                            if (type === "password") {
+                                hasPassword = true;
+                                continue;
+                            }
+                            const name = el.getAttribute("name") || "";
+                            const id = el.getAttribute("id") || "";
+                            const placeholder = el.getAttribute("placeholder") || "";
+                            let labelText = "";
+                            if (id) {
+                                const lbl = document.querySelector(`label[for="${CSS.escape(id)}"]`);
+                                if (lbl) labelText = lbl.innerText.trim();
+                            }
+                            if (!labelText && el.closest("label")) {
+                                labelText = el.closest("label").innerText.trim();
+                            }
+                            const selector = id
+                                ? `#${id}`
+                                : (name ? `${el.tagName.toLowerCase()}[name="${name}"]` : "");
+                            if (!selector) continue;
+
+                            fields.push({
+                                selector,
+                                tag: el.tagName.toLowerCase(),
+                                type,
+                                name,
+                                id,
+                                label: labelText || placeholder || name || id,
+                                placeholder,
+                                required: !!el.required
+                            });
+                            if (fields.length >= 25) break;
+                        }
+
+                        const hasCaptcha = !!document.querySelector('iframe[src*="captcha"], iframe[src*="recaptcha"], .g-recaptcha, .h-captcha');
+                        const links = Array.from(document.querySelectorAll("a[href]"))
+                            .map(a => ({ text: (a.innerText || "").trim().slice(0, 60), href: a.href }))
+                            .filter(l => l.text && l.href)
+                            .slice(0, 12);
+
+                        return { cleanText, fields, hasPassword, hasCaptcha, links };
+                    }"""
+                )
+
+                await page.screenshot(path=screenshot_path, full_page=False)
+            finally:
+                await browser.close()
+    except Exception:
+        # Fallback to direct HTTP + HTML form inspector (works even inside restricted sandboxes)
+        engine_used = "HTTP Form Inspector (Fallback)"
+        screenshot_name = ""
+        fb = _fallback_http_browse(url)
+        final_url = fb["final_url"]
+        page_title = fb["page_title"]
+        extracted = fb
 
     with get_db() as conn:
         cur = conn.execute(
@@ -125,13 +253,14 @@ async def browse_webpage(raw_url: str) -> Dict[str, Any]:
             VALUES ('Intelligent Browser Agent', 'Browsed Webpage', 1, 'success', ?, ?)
             """,
             (
-                f"Visited {final_url} — Title: '{page_title}' ({len(extracted['fields'])} form fields detected)",
+                f"[{engine_used}] Visited {final_url} — Title: '{page_title}' ({len(extracted['fields'])} form fields detected)",
                 now,
             ),
         )
 
     return {
         "session_id": session_id,
+        "engine": engine_used,
         "url": final_url,
         "page_title": page_title,
         "summary": extracted["cleanText"],
@@ -139,7 +268,7 @@ async def browse_webpage(raw_url: str) -> Dict[str, Any]:
         "links": extracted["links"],
         "has_password_field": extracted["hasPassword"],
         "has_captcha": extracted["hasCaptcha"],
-        "screenshot_url": f"/api/browser/screenshot/{screenshot_name}",
+        "screenshot_url": f"/api/browser/screenshot/{screenshot_name}" if screenshot_name else "",
         "created_at": now,
     }
 
@@ -166,50 +295,85 @@ async def fill_form_on_webpage(
     filled: List[str] = []
     skipped: List[str] = []
     submitted = False
+    engine_used = "Playwright Chromium"
+    page_title = url
+    final_url = url
 
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True)
-        context = await browser.new_context(viewport={"width": 1280, "height": 800})
-        page = await context.new_page()
-        try:
-            await page.goto(url, wait_until="domcontentloaded", timeout=25000)
-            await page.wait_for_timeout(1000)
+    try:
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(
+                headless=True,
+                args=["--no-sandbox", "--disable-gpu"],
+            )
+            context = await browser.new_context(viewport={"width": 1280, "height": 800})
+            page = await context.new_page()
+            try:
+                await page.goto(url, wait_until="domcontentloaded", timeout=25000)
+                await page.wait_for_timeout(1000)
 
-            for selector, val in field_values.items():
-                if not str(val).strip():
-                    continue
-                try:
-                    el = page.locator(selector).first
-                    input_type = (await el.get_attribute("type") or "").lower()
-                    if input_type == "password":
-                        skipped.append(f"{selector} (blocked: password field)")
+                for selector, val in field_values.items():
+                    if not str(val).strip():
                         continue
-                    tag = await el.evaluate("e => e.tagName.toLowerCase()")
-                    if tag == "select":
-                        await el.select_option(label=str(val))
-                    elif input_type in {"checkbox", "radio"}:
-                        if str(val).lower() in {"true", "yes", "1", "checked"}:
-                            await el.check()
-                    else:
-                        await el.fill(str(val))
-                    filled.append(selector)
-                except Exception as exc:
-                    skipped.append(f"{selector} ({str(exc)[:60]})")
+                    try:
+                        el = page.locator(selector).first
+                        input_type = (await el.get_attribute("type") or "").lower()
+                        if input_type == "password":
+                            skipped.append(f"{selector} (blocked: password field)")
+                            continue
+                        tag = await el.evaluate("e => e.tagName.toLowerCase()")
+                        if tag == "select":
+                            await el.select_option(label=str(val))
+                        elif input_type in {"checkbox", "radio"}:
+                            if str(val).lower() in {"true", "yes", "1", "checked"}:
+                                await el.check()
+                        else:
+                            await el.fill(str(val))
+                        filled.append(selector)
+                    except Exception as exc:
+                        skipped.append(f"{selector} ({str(exc)[:60]})")
 
-            if submit and confirm_level3:
-                submit_btn = page.locator(
-                    'button[type="submit"], input[type="submit"], button:has-text("Submit")'
-                ).first
-                if await submit_btn.count() > 0:
-                    await submit_btn.click()
-                    await page.wait_for_timeout(1500)
-                    submitted = True
+                if submit and confirm_level3:
+                    submit_btn = page.locator(
+                        'button[type="submit"], input[type="submit"], button:has-text("Submit")'
+                    ).first
+                    if await submit_btn.count() > 0:
+                        await submit_btn.click()
+                        await page.wait_for_timeout(1500)
+                        submitted = True
 
-            page_title = await page.title()
-            final_url = page.url
-            await page.screenshot(path=screenshot_path, full_page=False)
-        finally:
-            await browser.close()
+                page_title = await page.title()
+                final_url = page.url
+                await page.screenshot(path=screenshot_path, full_page=False)
+            finally:
+                await browser.close()
+    except Exception:
+        # Lightweight HTTP fallback for form preview & optional Level 3 POST submission
+        engine_used = "HTTP Form Engine (Fallback)"
+        screenshot_name = ""
+        fb = _fallback_http_browse(url)
+        page_title = fb["page_title"]
+        final_url = fb["final_url"]
+        post_data: Dict[str, str] = {}
+        for selector, val in field_values.items():
+            if not str(val).strip():
+                continue
+            m = re.search(r'name="([^"]+)"', selector)
+            field_key = m.group(1) if m else selector.lstrip("#")
+            post_data[field_key] = str(val)
+            filled.append(selector)
+
+        if submit and confirm_level3 and post_data:
+            target = urllib.parse.urljoin(final_url, fb.get("form_action") or "")
+            encoded = urllib.parse.urlencode(post_data).encode("utf-8")
+            req = urllib.request.Request(
+                target,
+                data=encoded,
+                headers={"User-Agent": "PersonalAIAgent/0.2"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                final_url = resp.geturl()
+                submitted = resp.status < 400
 
     perm_level = 3 if submitted else 2
     action_name = "Filled & Submitted Form" if submitted else "Filled Form (Preview Only)"
@@ -224,7 +388,7 @@ async def fill_form_on_webpage(
             (
                 final_url,
                 page_title,
-                f"{action_name}: filled {len(filled)} field(s), skipped {len(skipped)}.",
+                f"[{engine_used}] {action_name}: filled {len(filled)} field(s), skipped {len(skipped)}.",
                 screenshot_name,
                 "submitted" if submitted else "filled_preview",
                 now,
@@ -238,19 +402,20 @@ async def fill_form_on_webpage(
             (
                 action_name,
                 perm_level,
-                f"{final_url} — filled {len(filled)} fields (submitted={submitted})",
+                f"[{engine_used}] {final_url} — filled {len(filled)} fields (submitted={submitted})",
                 now,
             ),
         )
 
     return {
+        "engine": engine_used,
         "url": final_url,
         "page_title": page_title,
         "filled_fields": filled,
         "skipped_fields": skipped,
         "submitted": submitted,
         "permission_level": perm_level,
-        "screenshot_url": f"/api/browser/screenshot/{screenshot_name}",
+        "screenshot_url": f"/api/browser/screenshot/{screenshot_name}" if screenshot_name else "",
         "created_at": now,
     }
 
