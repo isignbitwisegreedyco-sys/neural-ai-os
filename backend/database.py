@@ -151,8 +151,8 @@ def init_db() -> None:
             ("autonomy_mode", "assistant"),
             ("llm_provider", "Neural Self-Evolve Engine (Ollama Auto-Detect)"),
             ("ollama_model", "llama3.2"),
-            ("target_location", "Dubai, UAE"),
-            ("target_role", "Associate Consultant"),
+            ("target_location", "Worldwide / Remote"),
+            ("target_role", "Any Role"),
             ("browser_engine", "Playwright Chromium + HTTP Fallback"),
         ]
         for key, value in default_settings:
@@ -166,13 +166,13 @@ def init_db() -> None:
             INSERT OR IGNORE INTO authorized_folders (folder_path, label, created_at)
             VALUES (?, ?, ?)
             """,
-            (DEFAULT_AUTHORIZED_FOLDER, "Personal AI Agent Project", now),
+            (DEFAULT_AUTHORIZED_FOLDER, "Neural AI OS Workspace", now),
         )
 
         default_memories = [
-            ("job_preferences", "Target Location", "Dubai, UAE (Open to relocation from India)"),
-            ("job_preferences", "Target Role", "Associate Consultant and related roles"),
-            ("job_preferences", "Work Authorization", "Requires UAE employment visa sponsorship"),
+            ("job_preferences", "Target Location", "Worldwide / Remote (configurable for any city or country)"),
+            ("job_preferences", "Target Role", "Any Role (configurable in Job Hunter profile)"),
+            ("job_preferences", "Work Authorization", "Configurable per user"),
             ("job_preferences", "Availability", "Immediate"),
             ("job_preferences", "Salary Expectation", "Negotiable"),
             ("system_rules", "Resume Integrity", "Never invent qualifications, experience, or achievements"),
@@ -194,13 +194,13 @@ def init_db() -> None:
                 (
                     "assistant",
                     (
-                        "Welcome to your redesigned Neural AI OS.\n\n"
-                        "Everything is organized into 6 clean workspaces on the left:\n"
+                        "Welcome to Neural AI OS — your commercial-grade Autonomous AI Assistant.\n\n"
+                        "Everything is organized into 6 clean workspaces:\n"
                         "• Neural Chat — Give natural-language commands or attach files\n"
                         "• Self-Evolve Studio — Run live bug diagnostics, Auto-Heal, and evolve new features from a prompt\n"
-                        "• Job Hunter — Upload your resume and score/track Dubai Associate Consultant roles\n"
+                        "• Job Hunter — Open to any person, any role, anywhere worldwide (Hidden Jobs Radar, Apply-with-Me, Warm Referrals)\n"
                         "• Browser & Forms — Browse websites, detect form fields, and auto-fill safely\n"
-                        "• Files & Mac — Upload PDFs/DOCX/notes or browse authorized local Mac folders\n"
+                        "• Files & Mac — Upload PDFs/DOCX/notes or browse authorized local folders\n"
                         "• Memory & Safety — Manage memory, Assistant/Autonomous mode, and audit logs"
                     ),
                     "Central Orchestrator",

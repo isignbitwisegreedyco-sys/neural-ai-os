@@ -24,13 +24,14 @@ from agents.file_context import (
     save_uploaded_file,
 )
 from agents.job_hunter import (
-    USER_JOB_PROFILE,
     add_job,
     generate_apply_draft,
     generate_referral_draft,
     get_hidden_job_radar,
+    get_job_profile,
     list_jobs,
     list_referrals,
+    update_job_profile,
     update_job_status,
     update_referral_status,
 )
@@ -82,10 +83,21 @@ class ChatRequest(BaseModel):
 class JobCreateRequest(BaseModel):
     title: str = Field(..., min_length=2, max_length=200)
     company: str = Field(..., min_length=1, max_length=200)
-    location: str = Field(default="Dubai, UAE", max_length=200)
-    source: str = Field(default="LinkedIn", max_length=100)
-    sponsorship_note: str = Field(default="Verify visa sponsorship", max_length=200)
+    location: str = Field(default="Worldwide / Remote", max_length=200)
+    source: str = Field(default="LinkedIn Post (Hidden)", max_length=100)
+    sponsorship_note: str = Field(default="Verify work authorization / remote policy", max_length=200)
     notes: str = Field(default="", max_length=2000)
+
+
+class JobProfileUpdateRequest(BaseModel):
+    candidate_name: str = ""
+    candidate_email: str = ""
+    target_role: str = "Any Role"
+    target_location: str = "Worldwide / Remote"
+    skills_summary: str = ""
+    salary: str = "Negotiable"
+    work_authorization: str = "Open to local, remote, or visa-sponsored roles"
+    availability: str = "Immediate"
 
 
 class JobStatusRequest(BaseModel):
@@ -369,7 +381,12 @@ def get_browser_screenshot(filename: str) -> FileResponse:
 
 @app.get("/api/jobs")
 def get_jobs() -> Dict[str, Any]:
-    return {"profile": USER_JOB_PROFILE, "jobs": list_jobs()}
+    return {"profile": get_job_profile(), "jobs": list_jobs()}
+
+
+@app.put("/api/jobs/profile")
+def put_job_profile(payload: JobProfileUpdateRequest) -> Dict[str, Any]:
+    return {"profile": update_job_profile(payload.model_dump())}
 
 
 @app.post("/api/jobs")

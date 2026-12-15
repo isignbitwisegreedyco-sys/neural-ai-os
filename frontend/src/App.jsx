@@ -27,7 +27,7 @@ import {
 const TABS = [
   { id: "chat", label: "Neural Chat", desc: "Talk & command", icon: Sparkles },
   { id: "evolve", label: "Self-Evolve", desc: "Auto-heal & build", icon: Wand2 },
-  { id: "jobs", label: "Job Hunter", desc: "Dubai roles & CV", icon: Briefcase },
+  { id: "jobs", label: "Job Hunter", desc: "Global roles & CV", icon: Briefcase },
   { id: "browser", label: "Browser & Forms", desc: "Browse & auto-fill", icon: Globe },
   { id: "files", label: "Files & Mac", desc: "Uploads & folders", icon: FolderOpen },
   { id: "safety", label: "Memory & Safety", desc: "Guardrails & logs", icon: Shield },
@@ -36,7 +36,7 @@ const TABS = [
 const STARTER_PROMPTS = [
   { label: "Browse & Detect Form", prompt: "Browse httpbin.org/forms/post and detect form fields" },
   { label: "My Local Files", prompt: "List my authorized local files and uploaded documents" },
-  { label: "Dubai Job Profile", prompt: "Show my Dubai job search profile and tracked roles" },
+  { label: "Job Search Profile", prompt: "Show my global job search profile and tracked roles" },
   { label: "Security Rules", prompt: "Check my current permission levels" },
 ];
 
@@ -110,12 +110,22 @@ export default function App() {
   const [refTargetJob, setRefTargetJob] = useState(null);
   const [refForm, setRefForm] = useState({ referrer_name: "", referrer_email: "", post_context: "" });
   const [activeReferralDraft, setActiveReferralDraft] = useState(null);
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [profileForm, setProfileForm] = useState({
+    candidate_name: "",
+    candidate_email: "",
+    target_role: "Any Role",
+    target_location: "Worldwide / Remote",
+    skills_summary: "",
+    work_authorization: "Open to local, remote, or visa-sponsored roles",
+    availability: "Immediate",
+  });
   const [jobForm, setJobForm] = useState({
-    title: "Associate Consultant",
+    title: "",
     company: "",
-    location: "Dubai, UAE",
+    location: "Worldwide / Remote",
     source: "LinkedIn Post (Hidden)",
-    sponsorship_note: "Visa sponsorship offered",
+    sponsorship_note: "Remote / Open to relocation",
     notes: "",
   });
   const [jobNotice, setJobNotice] = useState("");
@@ -144,6 +154,17 @@ export default function App() {
       setHealth(h);
       setMessages(m.messages || []);
       setJobData(j);
+      if (j?.profile) {
+        setProfileForm({
+          candidate_name: j.profile.candidate_name || "",
+          candidate_email: j.profile.candidate_email || "",
+          target_role: j.profile.target_role || "Any Role",
+          target_location: j.profile.target_location || "Worldwide / Remote",
+          skills_summary: j.profile.skills_summary || "",
+          work_authorization: j.profile.work_authorization || "Open to local, remote, or visa-sponsored roles",
+          availability: j.profile.availability || "Immediate",
+        });
+      }
       setPermissions(p);
       setMemory(mem.memory || []);
       setLogs(l.logs || []);
@@ -353,18 +374,19 @@ export default function App() {
 
   const handleAutoFillProfile = () => {
     if (!browseResult?.fields?.length) return;
+    const prof = jobData.profile || {};
     const next = { ...formValues };
     browseResult.fields.forEach((f) => {
       const k = `${f.label} ${f.name} ${f.placeholder}`.toLowerCase();
-      if (k.includes("name") || k.includes("custname")) next[f.selector] = "Ankush Kushwaha";
-      else if (k.includes("email") || k.includes("mail")) next[f.selector] = "ankush.kushwaha@example.com";
-      else if (k.includes("city") || k.includes("location")) next[f.selector] = "Dubai, UAE";
+      if (k.includes("name") || k.includes("custname")) next[f.selector] = prof.candidate_name || "Your Name";
+      else if (k.includes("email") || k.includes("mail")) next[f.selector] = prof.candidate_email || "you@example.com";
+      else if (k.includes("city") || k.includes("location")) next[f.selector] = prof.target_location || "Worldwide / Remote";
       else if (k.includes("comment") || k.includes("note") || k.includes("instruction")) {
-        next[f.selector] = "Immediate availability. Open to relocation to Dubai, UAE with visa sponsorship.";
+        next[f.selector] = `Availability: ${prof.availability || "Immediate"}. ${prof.work_authorization || "Open to local or remote roles."}`;
       }
     });
     setFormValues(next);
-    setBrowserNotice("Profile details matched into form fields. Click Level 2 Preview to test.");
+    setBrowserNotice("Active profile details matched into form fields. Click Level 2 Preview to test.");
   };
 
   const handleFillForm = async (submit) => {
@@ -405,6 +427,18 @@ export default function App() {
       setJobForm((p) => ({ ...p, company: "", notes: "" }));
     }
     await loadAll();
+  };
+
+  const handleSaveProfile = async (e) => {
+    e.preventDefault();
+    try {
+      await apiFetch("/api/jobs/profile", { method: "PUT", body: JSON.stringify(profileForm) });
+      setEditingProfile(false);
+      setJobNotice("Saved global job profile. Hidden Jobs Radar, scoring, and drafts are now updated.");
+      await loadAll();
+    } catch (err) {
+      setJobNotice(`Profile save error: ${err.message}`);
+    }
   };
 
   const handleJobStatus = async (jobId, status) => {
@@ -505,7 +539,7 @@ export default function App() {
                   Self-Evolving
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400">Personal Autonomous Assistant · MacBook Air M1</p>
+              <p className="text-[11px] text-slate-400">Commercial Autonomous AI OS · Any Person · Any Role · Worldwide</p>
             </div>
           </div>
 
@@ -750,7 +784,7 @@ export default function App() {
                     required
                     value={evolvePrompt}
                     onChange={(e) => setEvolvePrompt(e.target.value)}
-                    placeholder="Example: Add a daily Dubai interview prep checklist endpoint"
+                    placeholder="Example: Add a daily interview prep checklist endpoint"
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 focus:border-cyan-400/60 text-sm text-white focus:outline-none"
                   />
                   <button
@@ -859,32 +893,102 @@ export default function App() {
         {activeTab === "jobs" && (
           <div className="space-y-6">
             {jobData.profile && (
-              <div className="glass-card rounded-2xl p-5 grid grid-cols-2 md:grid-cols-5 gap-4 text-xs">
-                <div>
-                  <div className="text-slate-400">Target Role</div>
-                  <div className="font-semibold text-white mt-1">{jobData.profile.target_role}</div>
-                </div>
-                <div>
-                  <div className="text-slate-400">Location</div>
-                  <div className="font-semibold text-white mt-1">{jobData.profile.target_location}</div>
-                </div>
-                <div>
-                  <div className="text-slate-400">UAE Visa</div>
-                  <div className="font-semibold text-amber-300 mt-1">{jobData.profile.uae_work_authorization}</div>
-                </div>
-                <div>
-                  <div className="text-slate-400">Availability</div>
-                  <div className="font-semibold text-emerald-300 mt-1">{jobData.profile.availability}</div>
-                </div>
-                <div>
-                  <div className="text-slate-400">Preferred Dubai Resume</div>
+              <div className="glass-card rounded-2xl p-5 space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-cyan-300">
+                    Global Candidate Profile · Open to Any Role & Any Location
+                  </div>
                   <button
-                    onClick={() => setActiveTab("files")}
-                    className="font-semibold text-cyan-300 hover:underline mt-1 truncate block"
+                    onClick={() => setEditingProfile(!editingProfile)}
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 text-xs font-semibold"
                   >
-                    {activeResume ? activeResume.filename : "Upload Resume →"}
+                    {editingProfile ? "Close Editor" : "Edit Profile"}
                   </button>
                 </div>
+                {!editingProfile ? (
+                  <div className="grid grid-cols-2 md:grid-cols-5 gap-4 text-xs">
+                    <div>
+                      <div className="text-slate-400">Target Role</div>
+                      <div className="font-semibold text-white mt-1">{jobData.profile.target_role || "Any Role"}</div>
+                    </div>
+                    <div>
+                      <div className="text-slate-400">Target Location</div>
+                      <div className="font-semibold text-white mt-1">{jobData.profile.target_location || "Worldwide / Remote"}</div>
+                    </div>
+                    <div>
+                      <div className="text-slate-400">Work Authorization</div>
+                      <div className="font-semibold text-amber-300 mt-1">{jobData.profile.work_authorization}</div>
+                    </div>
+                    <div>
+                      <div className="text-slate-400">Availability</div>
+                      <div className="font-semibold text-emerald-300 mt-1">{jobData.profile.availability}</div>
+                    </div>
+                    <div>
+                      <div className="text-slate-400">Active Resume</div>
+                      <button
+                        onClick={() => setActiveTab("files")}
+                        className="font-semibold text-cyan-300 hover:underline mt-1 truncate block"
+                      >
+                        {activeResume ? activeResume.filename : "Upload Resume →"}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <form onSubmit={handleSaveProfile} className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                    <input
+                      type="text"
+                      value={profileForm.candidate_name}
+                      onChange={(e) => setProfileForm({ ...profileForm, candidate_name: e.target.value })}
+                      placeholder="Your Full Name"
+                      className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"
+                    />
+                    <input
+                      type="email"
+                      value={profileForm.candidate_email}
+                      onChange={(e) => setProfileForm({ ...profileForm, candidate_email: e.target.value })}
+                      placeholder="Your Email (for Gmail drafts)"
+                      className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"
+                    />
+                    <input
+                      type="text"
+                      value={profileForm.target_role}
+                      onChange={(e) => setProfileForm({ ...profileForm, target_role: e.target.value })}
+                      placeholder="Target Role (e.g., Any Role, Software Engineer, Analyst)"
+                      className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"
+                    />
+                    <input
+                      type="text"
+                      value={profileForm.target_location}
+                      onChange={(e) => setProfileForm({ ...profileForm, target_location: e.target.value })}
+                      placeholder="Target Location (e.g., Worldwide / Remote, London, Bengaluru, NYC)"
+                      className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"
+                    />
+                    <input
+                      type="text"
+                      value={profileForm.work_authorization}
+                      onChange={(e) => setProfileForm({ ...profileForm, work_authorization: e.target.value })}
+                      placeholder="Work authorization / visa preference"
+                      className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"
+                    />
+                    <input
+                      type="text"
+                      value={profileForm.availability}
+                      onChange={(e) => setProfileForm({ ...profileForm, availability: e.target.value })}
+                      placeholder="Availability (e.g., Immediate, 2 weeks)"
+                      className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"
+                    />
+                    <input
+                      type="text"
+                      value={profileForm.skills_summary}
+                      onChange={(e) => setProfileForm({ ...profileForm, skills_summary: e.target.value })}
+                      placeholder="Key skills / achievements (optional — auto-reads uploaded resume)"
+                      className="md:col-span-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"
+                    />
+                    <button type="submit" className="px-4 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-semibold">
+                      Save Global Profile
+                    </button>
+                  </form>
+                )}
               </div>
             )}
 
@@ -1006,7 +1110,7 @@ export default function App() {
                     type="text"
                     value={refForm.post_context}
                     onChange={(e) => setRefForm({ ...refForm, post_context: e.target.value })}
-                    placeholder="What they posted (e.g., referring for Dubai team)"
+                    placeholder="What they posted (e.g., referring for engineering or operations team)"
                     className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
                   />
                 </div>
@@ -1072,14 +1176,14 @@ export default function App() {
                       required
                       value={jobForm.company}
                       onChange={(e) => setJobForm({ ...jobForm, company: e.target.value })}
-                      placeholder="Company Name (e.g., Policybazaar.ae)"
+                      placeholder="Company Name (any company worldwide)"
                       className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
                     />
                     <input
                       type="text"
                       value={jobForm.location}
                       onChange={(e) => setJobForm({ ...jobForm, location: e.target.value })}
-                      placeholder="Location"
+                      placeholder="City, Country, or Remote"
                       className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white"
                     />
                     <select
@@ -1089,10 +1193,11 @@ export default function App() {
                     >
                       <option>LinkedIn Post (Hidden)</option>
                       <option>X / Twitter Post (Hidden)</option>
-                      <option>Indeed UAE</option>
-                      <option>Naukrigulf</option>
-                      <option>Bayt</option>
-                      <option>GulfTalent</option>
+                      <option>Direct Company Careers</option>
+                      <option>Indeed</option>
+                      <option>Glassdoor</option>
+                      <option>Wellfound</option>
+                      <option>Naukri / Regional Portal</option>
                     </select>
                     <input
                       type="text"
@@ -1481,7 +1586,7 @@ export default function App() {
                   required
                   value={folderInput.folder_path}
                   onChange={(e) => setFolderInput({ ...folderInput, folder_path: e.target.value })}
-                  placeholder="/Users/ankush/Documents"
+                  placeholder="/path/to/your/folder"
                   className="md:col-span-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
                 />
                 <input

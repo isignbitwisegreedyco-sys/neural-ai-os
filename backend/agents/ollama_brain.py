@@ -51,7 +51,7 @@ def _build_system_context() -> str:
         doc_block += f"\n--- {tag}: {d['filename']} ---\n{d['snippet']}\n"
 
     return (
-        "You are Ankush's Personal Autonomous AI Agent running locally on his MacBook Air M1.\n"
+        "You are Neural AI OS, a commercial-grade Personal Autonomous AI Assistant running locally.\n"
         "Strict Rules:\n"
         "1. Use the uploaded resume and memory below as the single source of truth. Never invent qualifications, dates, or achievements.\n"
         "2. Respect the 4-level permission system (L1 Automatic, L2 Pre-Authorized, L3 Confirmation Required for submitting/sending, L4 Explicit Approval Always for payments/passwords).\n"

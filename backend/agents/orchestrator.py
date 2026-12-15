@@ -8,7 +8,7 @@ from typing import Any, Dict, List
 
 from agents.browser_agent import browse_webpage
 from agents.file_context import list_authorized_folders, list_documents
-from agents.job_hunter import USER_JOB_PROFILE, list_jobs
+from agents.job_hunter import get_job_profile, list_jobs
 from agents.ollama_brain import generate_ollama_reply
 from database import get_db, rows_to_dicts, utc_now
 
@@ -19,7 +19,7 @@ AGENTS_REGISTRY: List[Dict[str, Any]] = [
         "priority": 1,
         "status": "active",
         "phase": "Active (Resume Upload + Scoring + Tracking)",
-        "description": "Scores, tracks, and prepares applications for Dubai Associate Consultant roles using your uploaded resume.",
+        "description": "Global AI job hunter for any person, any role, anywhere — with Hidden Jobs Radar, Apply-with-Me emails, and Warm Referrals.",
     },
     {
         "id": "browser_agent",
@@ -199,25 +199,26 @@ async def handle_user_command(user_message: str) -> Dict[str, Any]:
         )
 
     # 3. AI Job Hunter
-    elif any(k in lower for k in ["job", "dubai", "consultant", "resume", "cv", "apply", "application"]):
+    elif any(k in lower for k in ["job", "career", "hire", "hiring", "resume", "cv", "apply", "application", "referral"]):
         agent_name = "AI Job Hunter"
         permission_level = 3 if "submit" in lower or "apply" in lower else 1
+        profile = get_job_profile()
         jobs = list_jobs()
         docs = [d for d in list_documents() if d["is_resume"]]
-        resume_status = docs[0]["filename"] if docs else "Not uploaded yet (upload in Job Hunter or click paperclip)"
+        resume_status = docs[0]["filename"] if docs else "Not uploaded yet (upload in Files or click paperclip)"
         steps = [
-            "Retrieve Dubai job preferences and uploaded resume from Memory Agent",
+            "Load active user's global job profile & uploaded resume",
             "Inspect tracked opportunities & check for duplicate applications",
             "Verify permission level before any external submission (Level 3 guard)",
             "Present structured status & next actionable steps",
         ]
         reply = (
             f"[AI Job Hunter | Mode: {mode.upper()} | Level {permission_level}]\n"
-            f"• Target: {USER_JOB_PROFILE['target_role']} in {USER_JOB_PROFILE['target_location']}\n"
-            f"• Authorization: {USER_JOB_PROFILE['uae_work_authorization']} | Availability: {USER_JOB_PROFILE['availability']}\n"
+            f"• Target Role: {profile['target_role']} | Location: {profile['target_location']}\n"
+            f"• Work Auth: {profile['work_authorization']} | Availability: {profile['availability']}\n"
             f"• Active Resume: {resume_status}\n"
             f"• Tracked Opportunities: {len(jobs)}\n\n"
-            f"Use the **Job Hunter** tab to upload your resume & score jobs, or open **Browser Activity** to inspect and auto-fill application forms."
+            f"Open the **Job Hunter** tab to customize your profile for any role or location worldwide, run Hidden Jobs Radar, draft Apply-with-Me emails, or manage Warm Referrals."
         )
 
     # 4. Permissions & Security

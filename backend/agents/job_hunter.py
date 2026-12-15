@@ -1,4 +1,4 @@
-"""Agent 1: AI Job Hunter — Hopin-Inspired Hidden Jobs, Apply-with-Me & Warm Referrals."""
+"""Agent 1: AI Job Hunter — Commercial Global Engine (Any Person, Any Role, Worldwide)."""
 
 from __future__ import annotations
 
@@ -6,66 +6,78 @@ from typing import Any, Dict, List, Tuple
 
 from database import get_db, rows_to_dicts, utc_now
 
-USER_JOB_PROFILE: Dict[str, Any] = {
-    "target_location": "Dubai, UAE",
-    "target_role": "Associate Consultant",
-    "related_roles": [
-        "Health Insurance Consultant",
-        "Insurance Advisor (DHA / DoH / MOHRE)",
-        "Business Consultant",
-        "React / Frontend Developer",
-        "Advisory Associate",
-    ],
+DEFAULT_JOB_PROFILE: Dict[str, Any] = {
+    "candidate_name": "",
+    "candidate_email": "",
+    "target_role": "Any Role",
+    "target_location": "Worldwide / Remote",
+    "skills_summary": "",
     "salary": "Negotiable",
-    "uae_work_authorization": "Requires sponsorship",
+    "work_authorization": "Open to local, remote, or visa-sponsored roles",
     "availability": "Immediate",
-    "current_location": "Noida, UP, India",
-    "open_to_relocation": True,
     "supported_portals": [
         "LinkedIn Posts (Hidden Jobs)",
         "X / Twitter Posts (Hidden Jobs)",
-        "Indeed UAE",
-        "Naukrigulf",
-        "Bayt",
-        "GulfTalent",
+        "Indeed",
+        "Glassdoor",
+        "Wellfound",
+        "Naukri / Naukrigulf / Bayt",
         "Company Career Portals",
     ],
 }
 
-HIDDEN_JOB_RADAR_PRESETS: List[Dict[str, str]] = [
-    {
-        "id": "dubai-assoc-hidden",
-        "label": "Hidden Dubai Associate Consultant Posts (LinkedIn)",
-        "platform": "LinkedIn Posts",
-        "badge": "First 5 Applicants",
-        "why": "Surfaces hiring manager posts ('hiring', 'DM me', 'send resume') before roles hit crowded job portals.",
-        "query": 'site:linkedin.com/posts ("hiring" OR "DM me" OR "send your resume") ("Associate Consultant" OR "Business Consultant") ("Dubai" OR "UAE")',
-    },
-    {
-        "id": "uae-health-ins-hidden",
-        "label": "Hidden UAE Health Insurance / DHA / DoH Roles (LinkedIn)",
-        "platform": "LinkedIn Posts",
-        "badge": "Direct Resume Match",
-        "why": "Targets UAE medical insurance & insurtech teams matching your Policybazaar.ae + DHA/DoH/MOHRE background.",
-        "query": 'site:linkedin.com/posts ("hiring" OR "looking for") ("Health Insurance" OR "Medical Insurance" OR "DHA" OR "Policybazaar" OR "InsuranceMarket") "Dubai"',
-    },
-    {
-        "id": "dubai-referrers",
-        "label": "Warm Referrers in Dubai (Posted 'Happy to Refer')",
-        "platform": "LinkedIn Referrals",
-        "badge": "Warm Referral",
-        "why": "Finds employees who explicitly offered referrals — never a cold message.",
-        "query": 'site:linkedin.com/posts ("happy to refer" OR "can refer" OR "#referral") ("Dubai" OR "UAE") ("Consultant" OR "Insurance" OR "React" OR "Frontend")',
-    },
-    {
-        "id": "dubai-react-hidden",
-        "label": "Hidden Dubai React / TypeScript Roles (LinkedIn & X)",
-        "platform": "X / LinkedIn",
-        "badge": "Tech Track",
-        "why": "Finds founders and engineering leads hiring React.js / TypeScript developers in Dubai with relocation.",
-        "query": '(site:linkedin.com/posts OR site:x.com) ("hiring" OR "DM me") ("React" OR "TypeScript" OR "Frontend") ("Dubai" OR "UAE")',
-    },
-]
+PROFILE_SETTING_KEYS = {
+    "candidate_name": "profile_candidate_name",
+    "candidate_email": "profile_candidate_email",
+    "target_role": "target_role",
+    "target_location": "target_location",
+    "skills_summary": "profile_skills_summary",
+    "salary": "profile_salary",
+    "work_authorization": "profile_work_authorization",
+    "availability": "profile_availability",
+}
+
+
+def get_job_profile() -> Dict[str, Any]:
+    """Load the active user's editable job profile from SQLite settings."""
+    profile = dict(DEFAULT_JOB_PROFILE)
+    with get_db() as conn:
+        rows = conn.execute("SELECT key, value FROM settings").fetchall()
+        settings_map = {r["key"]: r["value"] for r in rows}
+
+    for field, setting_key in PROFILE_SETTING_KEYS.items():
+        val = settings_map.get(setting_key)
+        if val is not None:
+            profile[field] = val
+
+    return profile
+
+
+def update_job_profile(updates: Dict[str, Any]) -> Dict[str, Any]:
+    """Persist user-configured job profile (any person, any role, any location)."""
+    now = utc_now()
+    with get_db() as conn:
+        for field, setting_key in PROFILE_SETTING_KEYS.items():
+            if field in updates and updates[field] is not None:
+                conn.execute(
+                    "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                    (setting_key, str(updates[field]).strip(), now),
+                )
+        conn.execute(
+            """
+            INSERT INTO activity_logs (agent_name, action, permission_level, status, details, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "AI Job Hunter",
+                "Updated Global Job Profile",
+                1,
+                "success",
+                f"Role: {updates.get('target_role', 'unchanged')} | Location: {updates.get('target_location', 'unchanged')}",
+                now,
+            ),
+        )
+    return get_job_profile()
 
 
 def _get_active_resume() -> Dict[str, Any]:
@@ -77,17 +89,30 @@ def _get_active_resume() -> Dict[str, Any]:
             return dict(row)
     return {
         "id": None,
-        "filename": "Ankush_Kushwaha_Dubai_Resume.pdf",
+        "filename": "Uploaded Resume (attach in Files tab)",
         "extracted_text": "",
         "char_count": 0,
     }
 
 
+def _extract_resume_snippet(resume_text: str, max_len: int = 360) -> str:
+    """Pull a concise grounded highlight from the user's uploaded resume if available."""
+    cleaned = " ".join((resume_text or "").split())
+    if not cleaned:
+        return ""
+    if len(cleaned) <= max_len:
+        return cleaned
+    return cleaned[:max_len].rsplit(" ", 1)[0] + "..."
+
+
 def score_job_opportunity(
     title: str, location: str, sponsorship_note: str = "", notes: str = "", source: str = ""
 ) -> Tuple[int, str]:
-    """Rule-based fit scoring grounded in Ankush's verified Dubai resume."""
-    score = 35
+    """Dynamic rule-based fit scoring against the active user's profile & uploaded resume."""
+    profile = get_job_profile()
+    resume = _get_active_resume()
+
+    score = 45
     reasons: List[str] = []
 
     title_l = title.lower()
@@ -96,56 +121,68 @@ def score_job_opportunity(
     notes_l = notes.lower()
     source_l = source.lower()
 
-    if "associate consultant" in title_l:
+    target_roles = [
+        r.strip().lower()
+        for r in profile.get("target_role", "").replace("/", ",").split(",")
+        if r.strip() and r.strip().lower() not in {"any", "any role", "all"}
+    ]
+    target_locs = [
+        l.strip().lower()
+        for l in profile.get("target_location", "").replace("/", ",").split(",")
+        if l.strip()
+    ]
+    any_location = not target_locs or any(
+        w in target_locs for w in ["worldwide", "anywhere", "global", "any"]
+    )
+
+    # Role match
+    if not target_roles:
+        score += 20
+        reasons.append("Open to any role matching your profile")
+    elif any(r in title_l for r in target_roles):
         score += 30
-        reasons.append("Exact target role match (Associate Consultant)")
-    elif any(
-        kw in title_l
-        for kw in [
-            "health insurance",
-            "insurance advisor",
-            "insurance consultant",
-            "insurance sales",
-            "policybazaar",
-        ]
-    ):
-        score += 28
-        reasons.append("Direct Policybazaar.ae / UAE health insurance advisory match")
-    elif any(
-        kw in title_l
-        for kw in ["react", "typescript", "frontend", "front-end", "web developer"]
-    ):
-        score += 24
-        reasons.append("Strong React.js / TypeScript technical stack match")
-    elif any(
-        kw in title_l
-        for kw in ["consultant", "analyst", "advisory", "associate", "strategy", "operations"]
-    ):
-        score += 20
-        reasons.append("Strong related consulting/analyst role match")
+        reasons.append("Exact target role match")
     else:
-        reasons.append("Review JD alignment with Dubai resume")
-
-    if "dubai" in loc_l:
-        score += 20
-        reasons.append("Exact target city (Dubai, UAE)")
-    elif "uae" in loc_l or "abu dhabi" in loc_l or "remote" in loc_l:
-        score += 12
-        reasons.append("UAE / Remote location compatible with relocation")
-
-    if "hidden" in source_l or "post" in source_l or "x /" in source_l or "founders" in source_l:
-        score += 8
-        reasons.append("Hidden / Early-Bird post (low competition)")
-
-    if "sponsor" in spon_l or "visa" in spon_l or "relocation" in spon_l:
-        if "no sponsor" in spon_l or "uae nationals only" in spon_l or "local only" in spon_l:
-            score -= 25
-            reasons.append("Warning: Sponsorship may not be offered")
+        role_tokens = {tok for r in target_roles for tok in r.split() if len(tok) > 2}
+        if any(tok in title_l for tok in role_tokens):
+            score += 18
+            reasons.append("Strong related role keyword match")
         else:
-            score += 12
-            reasons.append("Visa sponsorship / relocation noted")
+            reasons.append("Adjacent role — review job description")
+
+    # Location match
+    if any_location or "remote" in loc_l or "worldwide" in loc_l or "anywhere" in loc_l:
+        score += 18
+        reasons.append("Matches global / remote-friendly location preference")
+    elif any(l in loc_l for l in target_locs):
+        score += 20
+        reasons.append("Exact target location match")
+    else:
+        score += 6
+        reasons.append("Different city — confirm relocation or remote option")
+
+    # Resume keyword overlap
+    resume_text_l = (resume.get("extracted_text") or "").lower()
+    if resume_text_l:
+        title_words = [w for w in title_l.replace("-", " ").split() if len(w) > 3]
+        if any(w in resume_text_l for w in title_words):
+            score += 10
+            reasons.append("Aligns with keywords in your uploaded resume")
+
+    # Hidden / early-bird post bonus
+    if any(k in source_l for k in ["hidden", "post", "x /", "founders", "direct"]):
+        score += 7
+        reasons.append("Hidden / Early-Bird post (lower competition)")
+
+    # Sponsorship / authorization check
+    if "no sponsor" in spon_l or "citizens only" in spon_l or "local only" in spon_l:
+        score -= 15
+        reasons.append("Note: Local work authorization restriction mentioned")
+    elif "sponsor" in spon_l or "visa" in spon_l or "relocation" in spon_l or "remote" in spon_l:
+        score += 8
+        reasons.append("Relocation / visa / remote flexibility noted")
     elif "immediate" in notes_l:
-        score += 5
+        score += 4
         reasons.append("Matches immediate availability")
 
     score = max(0, min(100, score))
@@ -153,10 +190,66 @@ def score_job_opportunity(
 
 
 def get_hidden_job_radar() -> Dict[str, Any]:
+    """Generate live Hidden Jobs & Warm Referrer X-Ray queries for any role & location."""
+    profile = get_job_profile()
     resume = _get_active_resume()
+
+    raw_role = (profile.get("target_role") or "Any Role").strip()
+    raw_loc = (profile.get("target_location") or "Worldwide / Remote").strip()
+
+    is_any_role = raw_role.lower() in {"", "any", "any role", "all"}
+    is_any_loc = any(w in raw_loc.lower() for w in ["worldwide", "anywhere", "global", "any"]) or not raw_loc
+
+    role_clause = (
+        '("Software Engineer" OR "Consultant" OR "Analyst" OR "Product" OR "Operations")'
+        if is_any_role
+        else f'"{raw_role}"'
+    )
+    loc_clause = '("Remote" OR "Hiring Worldwide" OR "Relocation")' if is_any_loc else f'("{raw_loc}" OR "Remote")'
+
+    role_label = "Any Role" if is_any_role else raw_role
+    loc_label = "Worldwide / Remote" if is_any_loc else raw_loc
+
+    presets = [
+        {
+            "id": "hidden-linkedin-posts",
+            "label": f"Hidden {role_label} Posts — {loc_label} (LinkedIn)",
+            "platform": "LinkedIn Posts",
+            "badge": "First 5 Applicants",
+            "why": "Finds hiring managers posting 'we're hiring' or 'DM your resume' before roles ever reach crowded job boards.",
+            "query": f'site:linkedin.com/posts ("hiring" OR "DM me" OR "send your resume") {role_clause} {loc_clause}',
+        },
+        {
+            "id": "hidden-x-founders",
+            "label": f"Hidden Founder & Hiring Team Posts — {loc_label} (X / LinkedIn)",
+            "platform": "X & LinkedIn",
+            "badge": "Early Bird",
+            "why": "Surfaces startup founders and team leads hiring directly on social feeds across any geography.",
+            "query": f'(site:x.com OR site:linkedin.com/posts) ("we\'re hiring" OR "hiring now" OR "email your resume") {role_clause} {loc_clause}',
+        },
+        {
+            "id": "warm-referrers-global",
+            "label": f"Warm Referrers ({role_label} · {loc_label})",
+            "platform": "LinkedIn Referrals",
+            "badge": "Warm Referral",
+            "why": "Finds employees who explicitly offered referrals — never send a cold message.",
+            "query": f'site:linkedin.com/posts ("happy to refer" OR "can refer" OR "#referral") {role_clause} {loc_clause}',
+        },
+        {
+            "id": "direct-career-boards",
+            "label": f"Direct Company ATS Openings ({role_label} · {loc_label})",
+            "platform": "Greenhouse / Lever / Ashby",
+            "badge": "Direct Apply",
+            "why": "Searches direct company career pages worldwide (Greenhouse, Lever, Ashby, Workday) without third-party clutter.",
+            "query": f'(site:boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.ashbyhq.com) {role_clause} {loc_clause}',
+        },
+    ]
+
     return {
         "active_resume": resume["filename"],
-        "presets": HIDDEN_JOB_RADAR_PRESETS,
+        "target_role": role_label,
+        "target_location": loc_label,
+        "presets": presets,
     }
 
 
@@ -172,8 +265,8 @@ def add_job(
     title: str,
     company: str,
     location: str,
-    source: str = "Manual",
-    sponsorship_note: str = "Verify visa sponsorship",
+    source: str = "LinkedIn Post (Hidden)",
+    sponsorship_note: str = "Verify work authorization / remote policy",
     notes: str = "",
 ) -> Dict[str, Any]:
     """Add a job opportunity, compute relevance score, and prevent duplicates."""
@@ -202,7 +295,7 @@ def add_job(
                 company.strip(),
                 location.strip(),
                 source.strip() or "Manual",
-                sponsorship_note.strip() or "Verify visa sponsorship",
+                sponsorship_note.strip() or "Verify work authorization",
                 score,
                 reasons,
                 notes.strip(),
@@ -277,7 +370,8 @@ def update_job_status(job_id: int, status: str, notes: str = "") -> Dict[str, An
 def generate_apply_draft(
     job_id: int, recipient_email: str = "", mark_applied: bool = False
 ) -> Dict[str, Any]:
-    """Hopin-style 'Apply with Me' tailored Gmail application draft grounded in active resume."""
+    """Commercial 'Apply with Me' tailored application email grounded in the active user's profile & resume."""
+    profile = get_job_profile()
     resume = _get_active_resume()
     now = utc_now()
 
@@ -287,33 +381,33 @@ def generate_apply_draft(
             raise LookupError("Job not found")
         job = dict(row)
 
-    title_l = job["title"].lower()
-    is_tech = any(k in title_l for k in ["react", "frontend", "developer", "typescript", "software"])
+    candidate_name = profile.get("candidate_name") or "Applicant"
+    candidate_email = profile.get("candidate_email") or ""
+    availability = profile.get("availability") or "Immediate"
+    work_auth = profile.get("work_authorization") or "Open to local or remote roles"
+    skills = profile.get("skills_summary") or ""
+    resume_snippet = _extract_resume_snippet(resume.get("extracted_text", ""), 320)
 
-    if is_tech:
-        proof_line = (
-            "I am completing my MCA in Computer Software Engineering and have built production-ready "
-            "web applications using React.js, TypeScript, and JavaScript (ES6+), including Cloud Sound Studio "
-            "(zero-dependency Web Audio API player), Numerica Calc (35+ BigInt-powered converters), and "
-            "Medicare Health Insurance UAE (translating DHA, DoH, and MOHRE rules into an interactive eligibility tool)."
-        )
+    if skills:
+        background_line = f"My background and core strengths include: {skills}."
+    elif resume_snippet:
+        background_line = f"Relevant highlights from my resume ({resume['filename']}): {resume_snippet}"
     else:
-        proof_line = (
-            "As an Associate Consultant at Policybazaar.ae (Mar–Oct 2026), I advised UAE residents on "
-            "health insurance coverage, translated DHA, DoH, and MOHRE regulatory frameworks into structured "
-            "eligibility workflows, and applied that domain logic to build the Medicare Health Insurance UAE web app."
+        background_line = (
+            f"I bring relevant hands-on experience aligned with the {job['title']} role "
+            "and have detailed my work and projects in my attached resume."
         )
 
-    subject = f"Application for {job['title']} — Ankush Kushwaha (Immediate Availability, Dubai)"
+    signoff_contact = f"\n{candidate_email}" if candidate_email else ""
+    subject = f"Application for {job['title']} — {candidate_name}"
     body = (
         f"Hi {job['company']} Hiring Team,\n\n"
-        f"I am reaching out to apply for the {job['title']} role in {job['location']}.\n\n"
-        f"{proof_line}\n\n"
-        "I am available immediately and ready to relocate to Dubai, UAE (requiring UAE work visa sponsorship). "
+        f"I am reaching out to apply for the {job['title']} position ({job['location']}).\n\n"
+        f"{background_line}\n\n"
+        f"Availability: {availability} · Work Authorization: {work_auth}.\n"
         f"I have attached my resume ({resume['filename']}) for your review and would welcome a brief conversation.\n\n"
-        "Best regards,\n"
-        "Ankush Kushwaha\n"
-        "isignbitwisegreedy.co@gmail.com"
+        f"Best regards,\n"
+        f"{candidate_name}{signoff_contact}"
     )
 
     new_status = "applied" if mark_applied else "ready_for_approval"
@@ -355,7 +449,8 @@ def generate_referral_draft(
     referrer_email: str = "",
     post_context: str = "",
 ) -> Dict[str, Any]:
-    """Hopin-style warm referral ask grounded in active resume + referrer post context."""
+    """Commercial warm referral ask grounded in the active user's profile & resume."""
+    profile = get_job_profile()
     resume = _get_active_resume()
     now = utc_now()
 
@@ -365,24 +460,32 @@ def generate_referral_draft(
             raise LookupError("Job not found")
         job = dict(row)
 
+    candidate_name = profile.get("candidate_name") or "Applicant"
+    candidate_email = profile.get("candidate_email") or ""
+    availability = profile.get("availability") or "Immediate"
+    skills = profile.get("skills_summary") or ""
     first_name = (referrer_name.strip().split()[0]) if referrer_name.strip() else "there"
+
     opener = (
         f"I saw your post about {post_context.strip()} and wanted to reach out directly."
         if post_context.strip()
-        else f"I saw you're on the team at {job['company']} and open to connecting about {job['title']} roles."
+        else f"I noticed you are on the team at {job['company']} and open to connecting about {job['title']} opportunities."
     )
+    skills_line = (
+        f" My key skills include {skills}."
+        if skills
+        else f" I have attached my resume ({resume['filename']}) with my relevant experience and projects."
+    )
+    signoff_contact = f"\n{candidate_email}" if candidate_email else ""
 
-    subject = f"Quick referral ask: {job['title']} at {job['company']} — Ankush Kushwaha"
+    subject = f"Quick referral ask: {job['title']} at {job['company']} — {candidate_name}"
     body = (
         f"Hi {first_name},\n\n"
-        f"{opener} I recently worked as an Associate Consultant at Policybazaar.ae (Mar–Oct 2026), "
-        "advising UAE residents on DHA, DoH, and MOHRE health insurance eligibility and building the "
-        "Medicare Health Insurance UAE web app (React.js, TypeScript, JS) alongside my MCA.\n\n"
-        f"I'm immediately available to relocate to Dubai (with UAE visa sponsorship). "
-        f"If you think my profile ({resume['filename']}) fits {job['title']}, would you be open to referring me?\n\n"
-        "Thanks so much,\n"
-        "Ankush Kushwaha\n"
-        "isignbitwisegreedy.co@gmail.com"
+        f"{opener}{skills_line}\n\n"
+        f"I am available ({availability}) and would love to be considered for {job['title']} ({job['location']}). "
+        f"If my profile ({resume['filename']}) looks like a fit, would you be open to referring me?\n\n"
+        f"Thanks so much,\n"
+        f"{candidate_name}{signoff_contact}"
     )
 
     with get_db() as conn:
