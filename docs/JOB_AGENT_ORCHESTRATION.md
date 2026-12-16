@@ -9,7 +9,7 @@ Evolve the existing job hunter into a coordinated, observable execution system. 
 - `backend/agents/orchestrator.py` routes commands through ordered keyword checks. This is easy to extend initially, but overlapping words can route a multi-part request to the wrong branch and there is no explicit plan object or dependency graph.
 - The orchestrator currently writes a task as `completed` after handling a command. A multi-step job workflow needs queued/running/waiting_approval/failed/partial/completed states and step-level results.
 - `backend/agents/job_hunter.py` has useful profile, duplicate detection, match scoring, application drafts, and referral drafts. Keep these domain functions, but move orchestration and external source adapters out of the same module.
-- `frontend/src/App.jsx` currently falls back to `demoFallback` on any failed/non-JSON API response. This can make a backend error look like a successful demo action. Production mode must surface API errors; demo mode must be explicit and visibly labeled.
+- The frontend must never substitute fake/demo data for failed backend requests. API/network failures must be surfaced clearly so users can distinguish real execution from an error.
 - The existing browser agent has a Playwright path and a lightweight HTTP fallback. Keep browser actions behind permission checks and verify the target domain and action before filling or submitting.
 
 ## Target architecture
@@ -114,7 +114,7 @@ Use it as:
 
 Do not describe the public aggregate dataset as a job-listings API. It contains aggregate market metrics, not a feed of individual jobs. Do not scrape private app/WhatsApp content, automate Hopin sign-in, or bypass controls. Hopin's own agent guidance says its coverage is India fresher/entry-level and not suitable for experienced/senior hiring or jobs outside India.
 
-For this candidate's Dubai/UAE Associate Consultant search, Hopin should be an optional India-market benchmark only. It must not displace UAE-focused employer career pages, ATS boards, or verified Dubai listings.
+Hopin is an optional India fresher-market benchmark only. It must never narrow or override the user's global search preferences. The default job-search scope is global; locations, remote/on-site/hybrid preferences, relocation, sponsorship, role families and seniority must come from the user's editable profile and current request.
 
 ## Suggested module boundaries
 
@@ -161,3 +161,22 @@ backend/
 - Never store passwords in SQLite, logs, prompts, or frontend state.
 - Local file access must remain scoped to folders the user explicitly authorizes.
 - Keep a human-readable audit trail and an immediate stop/cancel control.
+
+
+## Zero-cost product requirements
+
+Neural AI OS is intended to be a real, persistent product, not a demo or trial. The core installation must remain usable without subscriptions, paid AI APIs, paid hosting, or proprietary cloud dependencies.
+
+- Default to local inference through Ollama and open-weight models. Automatic routing must not silently fall back to a paid API.
+- Keep profile, memory, task history, audit logs, knowledge and uploaded files in user-controlled local storage by default.
+- Use open-source components and free local execution for the core runtime.
+- Optional external services must be clearly identified as optional and must never be required for core features.
+- Never show fabricated demo data as if it came from a real tool or execution.
+- Be transparent about hardware, electricity and internet requirements; zero software subscription cost does not mean every deployment or hardware configuration has zero real-world cost.
+- Build for future portability: documented interfaces, replaceable model providers, database migrations, export/backup and a path from local-only to user-controlled self-hosting.
+
+## Multi-agent execution and learning
+
+The orchestrator must turn objectives into validated task graphs. Independent read-only agents should execute concurrently under bounded worker limits; dependent tasks wait for their prerequisites. Each run needs persistent step states, progress events, cancellation, retries for safe idempotent work, and a final verification report.
+
+Self-taught means the system can ingest user-approved material, extract reusable knowledge, propose skills, evaluate results and improve its prompts/workflows with version history and rollback. It must not silently rewrite its own production code, expand permissions, or learn from untrusted web instructions as authoritative policy. The user remains in control of memory, data retention, permissions and upgrades.
