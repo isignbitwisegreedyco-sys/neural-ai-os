@@ -61,6 +61,8 @@ from agents.self_evolve import (
     run_diagnostics,
 )
 from database import SCREENSHOTS_DIR, get_db, init_db, rows_to_dicts, utc_now
+from agents.task_planner import build_job_search_plan, plan_to_dict
+from integrations.hopin_public import fetch_market_report, HopinSourceError
 
 app = FastAPI(
     title="Personal Autonomous AI Agent — Neural OS API",
@@ -744,10 +746,6 @@ def update_llm_settings(payload: LlmSettingsRequest) -> Dict[str, Any]:
 
 
 # ---------- Planned Job Agent & Public Market Intelligence ----------
-
-from agents.task_planner import build_job_search_plan, plan_to_dict
-from integrations.hopin_public import fetch_market_report, HopinSourceError
-
 
 class JobPlanPreviewRequest(BaseModel):
     target_role: str = Field(default="Associate Consultant", min_length=2, max_length=160)
