@@ -63,6 +63,7 @@ from agents.self_evolve import (
 )
 from database import SCREENSHOTS_DIR, get_db, init_db, rows_to_dicts, utc_now
 from agents.task_planner import build_job_search_plan, plan_to_dict
+from agents.multi_agent_runtime import agent_catalog, execute_plan
 from integrations.hopin_public import fetch_market_report, HopinSourceError
 from cloud_storage import (
     CloudQuotaExceeded,
@@ -272,7 +273,20 @@ def get_tasks() -> Dict[str, Any]:
 
 @app.get("/api/agents")
 def get_agents() -> Dict[str, Any]:
-    return {"agents": AGENTS_REGISTRY}
+    return {"agents": agent_catalog(), "legacy_registry": AGENTS_REGISTRY}
+
+
+class AgentPlanExecuteRequest(BaseModel):
+    plan: Dict[str, Any]
+
+
+@app.post("/api/agents/execute-plan")
+async def execute_agent_plan(payload: AgentPlanExecuteRequest) -> Dict[str, Any]:
+    """Execute a validated DAG using only registered, read-only specialist actions."""
+    try:
+        return await execute_plan(payload.plan)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 # ---------- Neural Self-Evolution & Auto-Heal Endpoints ----------
