@@ -142,6 +142,37 @@ class CloudDataStore:
             raise RuntimeError("Cloud profile upsert did not return a row")
         return result.data[0]
 
+    def reserve_storage(self, user_id: str, byte_count: int, limit: int) -> int:
+        try:
+            result = self.admin.rpc(
+                "reserve_user_storage",
+                {"p_user_id": user_id, "p_bytes": byte_count, "p_limit": limit},
+            ).execute()
+            return int(result.data or 0)
+        except Exception as exc:
+            if "USER_STORAGE_QUOTA_EXCEEDED" in str(exc):
+                raise CloudQuotaExceeded("Your cloud storage quota has been reached") from exc
+            raise
+
+    def release_storage(self, user_id: str, byte_count: int) -> int:
+        result = self.admin.rpc(
+            "release_user_storage",
+            {"p_user_id": user_id, "p_bytes": byte_count},
+        ).execute()
+        return int(result.data or 0)
+
+    def get_owned(self, table: str, user_id: str, row_id: str) -> Optional[dict]:
+        self._check_table(table)
+        result = (
+            self.admin.table(table).select("*").eq("user_id", user_id)
+            .eq("id", row_id).limit(1).execute()
+        )
+        return result.data[0] if result.data else None
+
+    def delete_owned(self, table: str, user_id: str, row_id: str) -> None:
+        self._check_table(table)
+        self.admin.table(table).delete().eq("user_id", user_id).eq("id", row_id).execute()
+
     @classmethod
     def _check_table(cls, table: str) -> None:
         if table not in cls.ALLOWED_TABLES:
@@ -210,6 +241,64 @@ class CloudServices:
     config: CloudStorageConfig
     data: CloudDataStore
     objects: CloudObjectStore
+
+    def upload_document(
+        self,
+        user_id: str,
+        filename: str,
+        content: bytes,
+        content_type: str,
+        document_type: str = "context",
+        is_resume: bool = False,
+        extracted_text: str = "",
+    ) -> dict:
+        if not content:
+            raise ValueError("Cannot upload an empty file")
+        if len(content) > self.config.max_upload_bytes:
+            raise ValueError("File exceeds the configured upload limit")
+
+        self.data.reserve_storage(
+            user_id, len(content), self.config.per_user_storage_bytes
+        )
+        uploaded = None
+        try:
+            uploaded = self.objects.upload_bytes(
+                user_id, filename, content, content_type
+            )
+            row = self.data.insert_owned(
+                "documents",
+                user_id,
+                {
+                    **uploaded,
+                    "object_key": uploaded["object_key"],
+                    "content_type": uploaded["content_type"],
+                    "size_bytes": uploaded["size_bytes"],
+                    "document_type": document_type,
+                    "is_resume": is_resume,
+                    "extracted_text": extracted_text[:80000],
+                },
+            )
+            return row
+        except Exception:
+            if uploaded:
+                try:
+                    self.objects.delete_object(uploaded["object_key"])
+                except Exception:
+                    pass
+            self.data.release_storage(user_id, len(content))
+            raise
+
+    def delete_document(self, user_id: str, document_id: str) -> bool:
+        row = self.data.get_owned("documents", user_id, document_id)
+        if not row:
+            return False
+        self.objects.delete_object(row["object_key"])
+        self.data.delete_owned("documents", user_id, document_id)
+        self.data.release_storage(user_id, int(row["size_bytes"]))
+        return True
+
+    def list_documents(self, user_id: str, limit: int = 100) -> list[dict]:
+        return self.data.list_owned("documents", user_id, limit)
 
 
 def create_cloud_services() -> CloudServices:
