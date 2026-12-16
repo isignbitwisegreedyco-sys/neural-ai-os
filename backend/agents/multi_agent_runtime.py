@@ -213,7 +213,7 @@ async def execute_plan(payload: Dict[str, Any]) -> Dict[str, Any]:
                     )
                     states[step.step_id] = {
                         "status": "completed", "agent": step.agent, "action": step.action,
-                        "attempts": attempts, "duration_ms": 0, "result": result,
+                        "attempts": attempts, "result": result,
                     }
                     return
                 except Exception as exc:
