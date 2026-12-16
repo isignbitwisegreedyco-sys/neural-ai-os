@@ -152,6 +152,16 @@ create table if not exists public.user_storage_usage (
   updated_at timestamptz not null default now()
 );
 
+-- Global app budget prevents aggregate usage from exceeding the configured R2 free-tier cap.
+create table if not exists public.system_storage_usage (
+  singleton boolean primary key default true check (singleton),
+  used_bytes bigint not null default 0 check (used_bytes >= 0),
+  updated_at timestamptz not null default now()
+);
+insert into public.system_storage_usage(singleton, used_bytes)
+values (true, 0) on conflict (singleton) do nothing;
+revoke all on public.system_storage_usage from anon, authenticated;
+
 create index if not exists idx_messages_owner_conversation on public.messages(user_id, conversation_id, created_at);
 create index if not exists idx_memories_owner on public.memories(user_id, category);
 create index if not exists idx_task_runs_owner on public.task_runs(user_id, created_at desc);
@@ -170,6 +180,7 @@ begin
     'job_applications','user_storage_usage'
   ] loop
     execute format('alter table public.%I enable row level security', t);
+    execute format('drop policy if exists %I on public.%I', t || '_owner_policy', t);
     execute format(
       'create policy %I on public.%I for all to authenticated using (auth.uid() = user_id) with check (auth.uid() = user_id)',
       t || '_owner_policy', t
@@ -178,30 +189,45 @@ begin
 end $$;
 
 alter table public.skills enable row level security;
+drop policy if exists skills_read_builtin_or_owner on public.skills;
+drop policy if exists skills_owner_write on public.skills;
 create policy skills_read_builtin_or_owner on public.skills
   for select to authenticated using (user_id is null or auth.uid() = user_id);
 create policy skills_owner_write on public.skills
   for all to authenticated using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
 -- Reserve bytes transactionally to avoid concurrent uploads exceeding a per-user quota.
-create or replace function public.reserve_user_storage(p_user_id uuid, p_bytes bigint, p_limit bigint)
+create or replace function public.reserve_user_storage(
+  p_user_id uuid, p_bytes bigint, p_user_limit bigint, p_total_limit bigint
+)
 returns bigint
 language plpgsql
 security definer
 set search_path = public
 as $$
-declare new_total bigint;
+declare user_total bigint; global_total bigint;
 begin
-  if p_bytes <= 0 or p_limit <= 0 then raise exception 'Invalid storage reservation'; end if;
+  if p_bytes <= 0 or p_user_limit <= 0 or p_total_limit <= 0 then
+    raise exception 'Invalid storage reservation';
+  end if;
+
   insert into public.user_storage_usage(user_id, used_bytes)
   values (p_user_id, 0) on conflict (user_id) do nothing;
-  select used_bytes into new_total from public.user_storage_usage
+  select used_bytes into user_total from public.user_storage_usage
     where user_id = p_user_id for update;
-  new_total := new_total + p_bytes;
-  if new_total > p_limit then raise exception 'USER_STORAGE_QUOTA_EXCEEDED'; end if;
-  update public.user_storage_usage set used_bytes = new_total, updated_at = now()
+  user_total := user_total + p_bytes;
+  if user_total > p_user_limit then raise exception 'USER_STORAGE_QUOTA_EXCEEDED'; end if;
+
+  select used_bytes into global_total from public.system_storage_usage
+    where singleton = true for update;
+  global_total := global_total + p_bytes;
+  if global_total > p_total_limit then raise exception 'GLOBAL_STORAGE_BUDGET_REACHED'; end if;
+
+  update public.user_storage_usage set used_bytes = user_total, updated_at = now()
     where user_id = p_user_id;
-  return new_total;
+  update public.system_storage_usage set used_bytes = global_total, updated_at = now()
+    where singleton = true;
+  return user_total;
 end;
 $$;
 
@@ -216,11 +242,14 @@ begin
   update public.user_storage_usage
     set used_bytes = greatest(0, used_bytes - greatest(p_bytes, 0)), updated_at = now()
     where user_id = p_user_id returning used_bytes into new_total;
+  update public.system_storage_usage
+    set used_bytes = greatest(0, used_bytes - greatest(p_bytes, 0)), updated_at = now()
+    where singleton = true;
   return coalesce(new_total, 0);
 end;
 $$;
 
-revoke all on function public.reserve_user_storage(uuid,bigint,bigint) from public, anon, authenticated;
+revoke all on function public.reserve_user_storage(uuid,bigint,bigint,bigint) from public, anon, authenticated;
 revoke all on function public.release_user_storage(uuid,bigint) from public, anon, authenticated;
-grant execute on function public.reserve_user_storage(uuid,bigint,bigint) to service_role;
+grant execute on function public.reserve_user_storage(uuid,bigint,bigint,bigint) to service_role;
 grant execute on function public.release_user_storage(uuid,bigint) to service_role;
