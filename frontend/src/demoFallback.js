@@ -436,6 +436,22 @@ export async function handleDemoApi(path, options = {}) {
     };
   }
 
+  if (path === "/api/settings") {
+    return {
+      settings: [
+        { key: "llm_mode", value: state.llm_mode || "auto" },
+        { key: "gemini_api_key", value: state.gemini_api_key ? "********demo" : "" },
+      ],
+    };
+  }
+
+  if (path === "/api/settings/llm" && method === "POST") {
+    if (body.llm_mode) state.llm_mode = body.llm_mode;
+    if (body.gemini_api_key) state.gemini_api_key = body.gemini_api_key;
+    saveState(state);
+    return { updated: true, llm_mode: state.llm_mode || "auto" };
+  }
+
   if (path === "/api/evolve/list") return { evolutions: state.evolutions };
   return { ok: true };
 }
