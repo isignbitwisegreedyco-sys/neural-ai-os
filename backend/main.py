@@ -280,13 +280,106 @@ class AgentPlanExecuteRequest(BaseModel):
     plan: Dict[str, Any]
 
 
-@app.post("/api/agents/execute-plan")
-async def execute_agent_plan(payload: AgentPlanExecuteRequest) -> Dict[str, Any]:
-    """Execute a validated DAG using only registered, read-only specialist actions."""
+def _authenticated_cloud_services(authorization: str):
+    if not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="A Supabase bearer token is required")
     try:
-        return await execute_plan(payload.plan)
+        services = create_cloud_services()
+        user = services.data.authenticate(authorization[7:].strip())
+        return services, user
+    except CloudStorageNotConfigured as exc:
+        raise HTTPException(status_code=503, detail="Cloud persistence is not configured") from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+
+@app.post("/api/agents/execute-plan")
+async def execute_agent_plan(
+    payload: AgentPlanExecuteRequest,
+    authorization: str = Header(default=""),
+) -> Dict[str, Any]:
+    """Execute a DAG and persist its run and step outcomes to the authenticated cloud account."""
+    services, user = _authenticated_cloud_services(authorization)
+    user_id = user["id"]
+    try:
+        result = await execute_plan(payload.plan)
+        plan = result["plan"]
+        run = services.data.insert_owned(
+            "task_runs", user_id,
+            {
+                "objective": result["objective"],
+                "status": result["status"],
+                "plan_json": plan,
+                "result_json": {
+                    "completed_steps": result["completed_steps"],
+                    "total_steps": result["total_steps"],
+                    "elapsed_ms": result["elapsed_ms"],
+                },
+            },
+        )
+        persisted_steps = []
+        status_map = {
+            "completed": "succeeded",
+            "failed": "failed",
+            "blocked": "skipped",
+            "unavailable": "skipped",
+            "rejected": "skipped",
+            "approval_required": "waiting_approval",
+        }
+        plan_steps = {step["step_id"]: step for step in plan["steps"]}
+        for step_key, state in result["steps"].items():
+            definition = plan_steps[step_key]
+            row = services.data.insert_owned(
+                "task_steps", user_id,
+                {
+                    "run_id": run["id"],
+                    "step_key": step_key,
+                    "agent_key": definition["agent"],
+                    "action_key": definition["action"],
+                    "status": status_map.get(state["status"], "failed"),
+                    "dependencies": definition["depends_on"],
+                    "input_json": definition["inputs"],
+                    "output_json": state.get("result", {}),
+                    "error_text": state.get("error"),
+                },
+            )
+            persisted_steps.append(row["id"])
+        services.data.insert_owned(
+            "activity_events", user_id,
+            {
+                "run_id": run["id"],
+                "event_type": "agent_run_finished",
+                "payload": {
+                    "status": result["status"],
+                    "completed_steps": result["completed_steps"],
+                    "total_steps": result["total_steps"],
+                },
+            },
+        )
+        return {
+            **result,
+            "run_id": run["id"],
+            "persisted_step_count": len(persisted_steps),
+            "persistence": "supabase",
+        }
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Agent execution or cloud persistence failed") from exc
+
+
+@app.get("/api/agents/runs")
+def list_agent_runs(
+    authorization: str = Header(default=""),
+    limit: int = Query(default=25, ge=1, le=100),
+) -> Dict[str, Any]:
+    """Return only the authenticated user's persisted agent run history."""
+    services, user = _authenticated_cloud_services(authorization)
+    try:
+        runs = services.data.list_owned("task_runs", user["id"], limit)
+        return {"runs": runs, "count": len(runs), "persistence": "supabase"}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Could not load cloud task history") from exc
 
 
 # ---------- Neural Self-Evolution & Auto-Heal Endpoints ----------
