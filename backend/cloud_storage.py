@@ -142,11 +142,18 @@ class CloudDataStore:
             raise RuntimeError("Cloud profile upsert did not return a row")
         return result.data[0]
 
-    def reserve_storage(self, user_id: str, byte_count: int, limit: int) -> int:
+    def reserve_storage(
+        self, user_id: str, byte_count: int, user_limit: int, total_limit: int
+    ) -> int:
         try:
             result = self.admin.rpc(
                 "reserve_user_storage",
-                {"p_user_id": user_id, "p_bytes": byte_count, "p_limit": limit},
+                {
+                    "p_user_id": user_id,
+                    "p_bytes": byte_count,
+                    "p_user_limit": user_limit,
+                    "p_total_limit": total_limit,
+                },
             ).execute()
             return int(result.data or 0)
         except Exception as exc:
@@ -258,7 +265,10 @@ class CloudServices:
             raise ValueError("File exceeds the configured upload limit")
 
         self.data.reserve_storage(
-            user_id, len(content), self.config.per_user_storage_bytes
+            user_id,
+            len(content),
+            self.config.per_user_storage_bytes,
+            self.config.total_storage_budget_bytes,
         )
         uploaded = None
         try:
