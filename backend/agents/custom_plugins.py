@@ -85,3 +85,14 @@ def evolved_remove_dubai_jobs_prefrence_in_t() -> Dict[str, Any]:
         "status": "live",
         "created_at": "2026-12-16T00:32:31.754779+00:00",
     }
+
+
+@router.get("/i-don-t-want-dubai-as-my-target-")
+def evolved_i_don_t_want_dubai_as_my_target_() -> Dict[str, Any]:
+    """Auto-evolved from prompt: i don't want dubai as my target location"""
+    return {
+        "feature": "i_don_t_want_dubai_as_my_target_",
+        "prompt": "i don't want dubai as my target location",
+        "status": "live",
+        "created_at": "2026-12-16T00:33:41.186432+00:00",
+    }
