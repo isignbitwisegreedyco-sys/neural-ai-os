@@ -1,52 +1,85 @@
-# Incremental Development Roadmap
+# Neural AI OS — Product Roadmap
 
-Every phase is built, tested, and verified before moving to the next milestone.
+The roadmap builds a real local-first product in verified milestones. No phase may rely on demo data or paid APIs for core functionality. See [PRODUCT_VISION.md](PRODUCT_VISION.md) for non-negotiable requirements.
 
-## Phase 1 — Foundation (Current)
-- [x] Create clean repository structure and GitHub documentation
-- [x] Set up Python FastAPI backend with SQLite persistence
-- [x] Set up React + Vite + Tailwind CSS dark futuristic dashboard (12 modules)
-- [x] Connect frontend and backend via REST API
-- [x] Build working AI Chat / Command Center with live task & activity logging
-- [x] Implement Central AI Orchestrator & initial AI Job Hunter module (Dubai Associate Consultant profile + match scoring + duplicate detection)
-- [x] Build interactive Memory Management & 4-Level Permissions UI
-- [x] End-to-end backend API verification and frontend production build check
+## Phase 0 — Audit and trustworthy foundation
+- [ ] Audit existing frontend, backend, database, and agent behavior.
+- [ ] Remove silent demo-data fallbacks and fabricated success states.
+- [ ] Make real API failures visible in the UI.
+- [ ] Remove hard-coded job role, country, salary, and authorization assumptions; load editable user preferences.
+- [ ] Document current implemented, incomplete, and untested capabilities accurately.
+- [ ] Add repeatable local setup and verification commands.
 
-## Phase 2 — AI Brain (Ollama Local LLM)
-- [ ] Install and configure Ollama on MacBook Air M1 (e.g., `llama3.2` or `qwen2.5`)
-- [ ] Connect Central Orchestrator to local Ollama API (`http://localhost:11434`)
-- [ ] Implement structured JSON task planning and step decomposition
-- [ ] Add semantic memory retrieval and optional external LLM API adapter
+## Phase 1 — Persistent personal workspace
+- [ ] Build the editable user profile and preferences as the source of truth.
+- [ ] Organize local file storage, personal knowledge, notes, and memory.
+- [ ] Add search, file metadata, import/export, backup, restore, and deletion.
+- [ ] Keep sensitive data local by default and scope folder access to explicit user authorization.
+- [ ] Add schema migrations and persistence tests.
 
-## Phase 3 — Intelligent Browser Agent (Playwright)
-- [ ] Install Playwright and Chromium locally
-- [ ] Build semantic DOM reader (accessibility tree + clean text extraction)
-- [ ] Implement multi-tab navigation, scrolling, and authorized session persistence
-- [ ] Add live Browser Activity viewer with screenshots and CAPTCHA/MFA handoff
+## Phase 2 — Local AI assistant
+- [ ] Configure a local model runtime such as Ollama; no paid API fallback.
+- [ ] Connect chat to profile, user-approved memory, files, and task history.
+- [ ] Add structured intent/objective extraction and clarification handling.
+- [ ] Add model selection based on local hardware capability and disclose model limitations.
+- [ ] Support offline assistant workflows where external information is not required.
 
-## Phase 4 — AI Job Hunter Full Pipeline
-- [ ] Real resume PDF/DOCX ingestion (single source of truth)
-- [ ] Automated job discovery across LinkedIn, Indeed, Glassdoor, GulfTalent, Bayt, Naukrigulf, and company portals (within access rules)
-- [ ] Automated company research and job-vs-resume gap analysis
-- [ ] Tailored resume & cover letter generator (strictly grounded in real resume)
+## Phase 3 — Durable task engine
+- [ ] Add persistent task runs, step records, state transitions, and audit events.
+- [ ] Implement validated task DAGs and dependency-aware scheduling.
+- [ ] Run independent steps concurrently with bounded workers and resource limits.
+- [ ] Add pause, resume, cancel, timeout, safe retry, and restart recovery.
+- [ ] Add live progress/event streaming and verified completion criteria.
+- [ ] Serialize conflicting writes and prevent duplicate non-idempotent actions.
 
-## Phase 5 — Application Automation
-- [ ] Authorized login session reuse
-- [ ] Intelligent form filling and approved document upload
-- [ ] Level 3 approval queue in the dashboard before submission
-- [ ] Post-submission verification, status tracking, and follow-up drafts
+## Phase 4 — Specialist agent framework
+- [ ] Define registered agent/action contracts, typed inputs/outputs, permissions, and evidence requirements.
+- [ ] Add agent registry, capability discovery, structured inter-agent handoffs, and health reporting.
+- [ ] Connect research/browser, file/knowledge, coding, and system agents.
+- [ ] Add tests for parallel execution, dependency failures, cancellation, retries, and recovery.
 
-## Phase 6 — Deep Research Agent
-- [ ] Multi-source web exploration and cross-checking
-- [ ] Claim verification and source reliability scoring
-- [ ] Exportable Markdown/PDF research reports with clickable citations
+## Phase 5 — Global job assistant
+- [ ] Make global search the default; geography and work-mode filters come only from editable preferences.
+- [ ] Ingest the user's current resume and profile as verified candidate evidence.
+- [ ] Discover and read complete job descriptions from permitted sources.
+- [ ] Normalize and deduplicate listings; check freshness and source authenticity.
+- [ ] Score fit separately from hard eligibility and explain every result.
+- [ ] Research employers and evidence-backed referral paths.
+- [ ] Prepare tailored application drafts and track outcomes.
+- [ ] Gate external submissions and messages through explicit configured permissions; verify submission results.
 
-## Phase 7 — AI Application Builder
-- [ ] Product requirements and UI/UX spec generation
-- [ ] Multi-file React/Python project scaffolding and editing
-- [ ] Automated test runner, debugging loop, and GitHub commit/PR workflow
+## Phase 6 — Coding and project-building agent
+- [ ] Build project plans, inspect workspaces, and generate multi-file changes.
+- [ ] Use constrained execution environments and explicit workspace permissions.
+- [ ] Run formatters, linters, tests, and build verification.
+- [ ] Show diffs and preserve rollback points before applying changes.
+- [ ] Add Git workflows with user-controlled commits and pushes.
 
-## Phase 8 — Advanced Autonomy & Hybrid Cloud
-- [ ] Cloud dashboard deployment (free tier) + PostgreSQL migration
-- [ ] Encrypted local-to-cloud bridge for remote task execution
-- [ ] Scheduled recurring workflows and multi-agent collaboration
+## Phase 7 — Evidence-based learning
+- [ ] Ingest user-approved documents and feedback with source provenance.
+- [ ] Extract knowledge and propose reusable skills.
+- [ ] Evaluate skills against test cases before enabling them.
+- [ ] Version prompts, skills, and workflows; add rollback and user controls.
+- [ ] Prevent untrusted external content from changing system policy or permissions.
+
+## Phase 8 — Multi-device synchronization
+- [ ] Define sync boundaries and conflict-resolution rules.
+- [ ] Build an authenticated, encrypted, self-hostable sync service.
+- [ ] Support opt-in device pairing and user-controlled data selection.
+- [ ] Add exportable backups and recovery for multiple devices.
+- [ ] Keep local-only mode fully supported; do not require paid cloud hosting.
+
+## Phase 9 — Release quality
+- [ ] Add security, privacy, accessibility, and performance reviews.
+- [ ] Add automated backend, frontend, integration, and end-to-end tests.
+- [ ] Package simple installation and update flows for supported operating systems.
+- [ ] Publish setup, troubleshooting, backup, and recovery documentation.
+- [ ] Release only capabilities that have been implemented and verified.
+
+## Zero-cost release gate
+
+- Core features run without paid AI APIs, paid subscriptions, or mandatory hosted services.
+- The product has no time-limited trial, feature-gated demo mode, or fake data presented as real.
+- Local model inference and local storage are the default.
+- Any optional third-party dependency is disclosed with its limits and a self-hosted/local alternative where practical.
+- Hardware, electricity, internet, and optional hosting costs are described honestly; the project does not promise free unlimited infrastructure.
