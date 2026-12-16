@@ -1,7 +1,8 @@
-"""SQLite persistence layer for the Personal Autonomous AI Agent."""
+"""SQLite persistence layer for the Personal Autonomous AI Agent (Neural AI OS)."""
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -11,6 +12,7 @@ from typing import Any, Dict, Generator, List
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 UPLOADS_DIR = os.path.join(DATA_DIR, "uploads")
 SCREENSHOTS_DIR = os.path.join(DATA_DIR, "screenshots")
+WORKSPACE_PROJECTS_DIR = os.path.join(DATA_DIR, "workspace_projects")
 DB_PATH = os.path.join(DATA_DIR, "agent.db")
 DEFAULT_AUTHORIZED_FOLDER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -19,11 +21,18 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
+    cols = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+
 def init_db() -> None:
-    """Create tables if they do not exist and seed initial defaults."""
+    """Create tables if they do not exist, migrate columns, and seed initial defaults."""
     os.makedirs(DATA_DIR, exist_ok=True)
     os.makedirs(UPLOADS_DIR, exist_ok=True)
     os.makedirs(SCREENSHOTS_DIR, exist_ok=True)
+    os.makedirs(WORKSPACE_PROJECTS_DIR, exist_ok=True)
 
     with get_db() as conn:
         conn.executescript(
@@ -34,6 +43,8 @@ def init_db() -> None:
                 content TEXT NOT NULL,
                 agent_name TEXT DEFAULT 'Central Orchestrator',
                 task_id INTEGER,
+                thinking_trace TEXT DEFAULT '',
+                skill_used TEXT DEFAULT '',
                 created_at TEXT NOT NULL
             );
 
@@ -65,6 +76,32 @@ def init_db() -> None:
                 key_name TEXT NOT NULL UNIQUE,
                 value TEXT NOT NULL,
                 updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS skills (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                slug TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'General',
+                description TEXT NOT NULL,
+                system_prompt TEXT NOT NULL,
+                tools_json TEXT DEFAULT '[]',
+                is_active INTEGER NOT NULL DEFAULT 1,
+                source TEXT NOT NULL DEFAULT 'builtin',
+                usage_count INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS knowledge_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                source_type TEXT NOT NULL DEFAULT 'web',
+                source_ref TEXT DEFAULT '',
+                summary TEXT NOT NULL,
+                content TEXT NOT NULL,
+                tags TEXT DEFAULT '',
+                created_at TEXT NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS job_applications (
@@ -146,14 +183,20 @@ def init_db() -> None:
             """
         )
 
+        # Safe migrations for existing databases
+        _ensure_column(conn, "messages", "thinking_trace", "TEXT DEFAULT ''")
+        _ensure_column(conn, "messages", "skill_used", "TEXT DEFAULT ''")
+
         now = utc_now()
         default_settings = [
             ("autonomy_mode", "assistant"),
-            ("llm_provider", "Neural Self-Evolve Engine (Ollama Auto-Detect)"),
+            ("llm_mode", "auto"),
+            ("llm_provider", "Hybrid Neural Router (Ollama Llama + Gemini API)"),
             ("ollama_model", "llama3.2"),
+            ("gemini_model", "gemini-2.5-flash"),
             ("target_location", "Worldwide / Remote"),
             ("target_role", "Any Role"),
-            ("browser_engine", "Playwright Chromium + HTTP Fallback"),
+            ("browser_engine", "Playwright Chromium + DuckDuckGo Search + Copilot"),
         ]
         for key, value in default_settings:
             conn.execute(
@@ -184,26 +227,93 @@ def init_db() -> None:
                 (category, key_name, value, now),
             )
 
+        builtin_skills = [
+            (
+                "opus-deep-think",
+                "Opus Deep Thinker",
+                "Reasoning",
+                "First-principles decomposition, edge-case auditing, and structured multi-angle synthesis.",
+                "Think step-by-step from first principles. Break complex problems into sub-problems, verify assumptions, surface trade-offs and edge cases, and deliver a crisp, authoritative final answer.",
+                ["deep_think", "memory", "knowledge"],
+                1,
+            ),
+            (
+                "claude-code-architect",
+                "Code & App Architect",
+                "Coding",
+                "Production-grade full-stack engineering (Python, FastAPI, React, Tailwind, SQLite) with clean tests.",
+                "Write clean, modular, production-ready code with clear error handling, type hints, and security best practices. Prefer complete working implementations over pseudo-code.",
+                ["code_sandbox", "self_evolve", "files"],
+                1,
+            ),
+            (
+                "comet-web-researcher",
+                "Comet & Atlas Web Researcher",
+                "Browsing",
+                "Live web search, multi-page browsing, fact extraction, and cited synthesis like Comet/Atlas.",
+                "Search the live web, inspect primary pages, extract concrete facts and URLs, and synthesize findings with clear source attribution.",
+                ["web_search", "browse_webpage", "ask_page"],
+                1,
+            ),
+            (
+                "skill-forger",
+                "Autonomous Skill Developer",
+                "Learning",
+                "Learns from any webpage, file, or workflow and crystallizes it into a reusable Skill.",
+                "Distill workflows, best practices, and domain rules from user inputs, files, or browsed pages into reusable, structured Skills and Knowledge Base entries.",
+                ["learn_knowledge", "create_skill"],
+                1,
+            ),
+            (
+                "commercial-strategist",
+                "Commercial Product Strategist",
+                "Business",
+                "GTM strategy, SaaS pricing, unit economics, competitive moats, and executive memos.",
+                "Analyze commercial viability, pricing tiers, customer acquisition, and operational execution with concrete numbers and actionable next steps.",
+                ["web_search", "memory"],
+                0,
+            ),
+            (
+                "global-job-hunter",
+                "Global Career & Job Strategist",
+                "Career",
+                "ATS optimization, hidden job radar, warm referrals, and tailored outreach.",
+                "Match opportunities strictly to the user's verified resume and profile. Draft concise, high-signal outreach and never fabricate qualifications.",
+                ["job_hunter", "browser_autofill"],
+                1,
+            ),
+        ]
+        for slug, name, category, desc, sys_prompt, tools, active in builtin_skills:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO skills
+                    (slug, name, category, description, system_prompt, tools_json, is_active, source, usage_count, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'builtin', 0, ?, ?)
+                """,
+                (slug, name, category, desc, sys_prompt, json.dumps(tools), active, now, now),
+            )
+
         count = conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
         if count == 0:
             conn.execute(
                 """
-                INSERT INTO messages (role, content, agent_name, created_at)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO messages (role, content, agent_name, thinking_trace, skill_used, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 (
                     "assistant",
                     (
-                        "Welcome to Neural AI OS — your commercial-grade Autonomous AI Assistant.\n\n"
-                        "Everything is organized into 6 clean workspaces:\n"
-                        "• Neural Chat — Give natural-language commands or attach files\n"
-                        "• Self-Evolve Studio — Run live bug diagnostics, Auto-Heal, and evolve new features from a prompt\n"
-                        "• Job Hunter — Open to any person, any role, anywhere worldwide (Hidden Jobs Radar, Apply-with-Me, Warm Referrals)\n"
-                        "• Browser & Forms — Browse websites, detect form fields, and auto-fill safely\n"
-                        "• Files & Mac — Upload PDFs/DOCX/notes or browse authorized local folders\n"
-                        "• Memory & Safety — Manage memory, Assistant/Autonomous mode, and audit logs"
+                        "Welcome to Neural AI OS — your commercial-grade Personal Autonomous AI.\n\n"
+                        "Built to browse, learn, think, code, and execute:\n"
+                        "• AI Chat — Opus-style Deep Think reasoning, active Skills, and Local Llama + Gemini API routing\n"
+                        "• AI Browser — Edge/Chrome/Comet/Atlas-style web search, live page reader, Page Copilot & form auto-fill\n"
+                        "• Skills & Learn — Develop reusable Claude/Opus-grade skills and build your Knowledge Base from any URL or file\n"
+                        "• Code & Evolve — Run Python code in your workspace, inspect system health, and self-evolve new features\n"
+                        "• Job Hunter — Global role matching, Hidden Jobs Radar, Apply-with-Me & Warm Referrals"
                     ),
                     "Central Orchestrator",
+                    "Initialized Neural AI OS with 6 built-in skills, SQLite memory, live web search, and hybrid LLM routing.",
+                    "opus-deep-think",
                     now,
                 ),
             )

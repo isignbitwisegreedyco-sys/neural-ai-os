@@ -437,3 +437,102 @@ def list_browser_sessions() -> List[Dict[str, Any]]:
                 else ""
             )
         return results
+
+
+class _DDGParser(HTMLParser):
+    """Parse DuckDuckGo HTML search results without external dependencies."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.results: List[Dict[str, str]] = []
+        self._in_title_link = False
+        self._in_snippet = False
+        self._cur_title: List[str] = []
+        self._cur_url = ""
+        self._cur_snippet: List[str] = []
+
+    def handle_starttag(self, tag: str, attrs: List[Tuple[str, str]]) -> None:
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        cls = attr_map.get("class", "")
+        if tag == "a" and "result__a" in cls:
+            self._in_title_link = True
+            self._cur_title = []
+            href = attr_map.get("href", "")
+            if "uddg=" in href:
+                parsed = urllib.parse.parse_qs(urllib.parse.urlparse(href).query)
+                href = parsed.get("uddg", [href])[0]
+            self._cur_url = href
+        elif tag in {"a", "div", "span"} and "result__snippet" in cls:
+            self._in_snippet = True
+            self._cur_snippet = []
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a" and self._in_title_link:
+            self._in_title_link = False
+        elif self._in_snippet and tag in {"a", "div", "span"}:
+            self._in_snippet = False
+            title = " ".join(self._cur_title).strip()
+            snippet = " ".join(self._cur_snippet).strip()
+            if title and self._cur_url:
+                self.results.append(
+                    {
+                        "title": title,
+                        "url": self._cur_url,
+                        "snippet": snippet,
+                    }
+                )
+            self._cur_title = []
+            self._cur_url = ""
+            self._cur_snippet = []
+
+    def handle_data(self, data: str) -> None:
+        clean = re.sub(r"\s+", " ", data).strip()
+        if not clean:
+            return
+        if self._in_title_link:
+            self._cur_title.append(clean)
+        elif self._in_snippet:
+            self._cur_snippet.append(clean)
+
+
+def web_search(query: str, max_results: int = 6) -> Dict[str, Any]:
+    """Perform a live web search (Edge/Chrome/Comet style) via DuckDuckGo HTML."""
+    q = query.strip()
+    if not q:
+        raise ValueError("Search query cannot be empty")
+    now = utc_now()
+    search_url = f"https://html.duckduckgo.com/html/?q={urllib.parse.quote_plus(q)}"
+    results: List[Dict[str, str]] = []
+    engine = "DuckDuckGo Live Search"
+
+    try:
+        req = urllib.request.Request(
+            search_url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                "Accept-Language": "en-US,en;q=0.9",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            html = resp.read().decode("utf-8", errors="replace")
+        parser = _DDGParser()
+        parser.feed(html)
+        results = parser.results[:max_results]
+    except Exception as exc:
+        engine = f"Search Fallback ({str(exc)[:60]})"
+
+    with get_db() as conn:
+        conn.execute(
+            """
+            INSERT INTO activity_logs (agent_name, action, permission_level, status, details, created_at)
+            VALUES ('Intelligent Browser Agent', 'Web Search', 1, 'success', ?, ?)
+            """,
+            (f"[{engine}] Query: '{q}' ({len(results)} results)", now),
+        )
+
+    return {
+        "query": q,
+        "engine": engine,
+        "results": results,
+        "created_at": now,
+    }

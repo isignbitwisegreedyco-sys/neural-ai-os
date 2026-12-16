@@ -11,7 +11,17 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from agents import custom_plugins
-from agents.browser_agent import browse_webpage, fill_form_on_webpage, list_browser_sessions
+from agents.browser_agent import browse_webpage, fill_form_on_webpage, list_browser_sessions, web_search
+from agents.code_studio import list_workspace_files, run_python_sandbox
+from agents.skills_engine import (
+    create_skill,
+    delete_knowledge,
+    delete_skill,
+    learn_from_content,
+    list_knowledge,
+    list_skills,
+    toggle_skill,
+)
 from agents.file_context import (
     add_authorized_folder,
     browse_local_folder,
@@ -38,6 +48,8 @@ from agents.job_hunter import (
 from agents.orchestrator import (
     AGENTS_REGISTRY,
     PERMISSION_LEVELS,
+    _query_neural_brain,
+    _split_thinking_block,
     get_autonomy_mode,
     handle_user_command,
 )
@@ -77,7 +89,9 @@ def on_startup() -> None:
 
 
 class ChatRequest(BaseModel):
-    message: str = Field(..., min_length=1, max_length=4000)
+    message: str = Field(..., min_length=1, max_length=8000)
+    thinking_mode: str = Field(default="deep", pattern="^(fast|deep)$")
+    skill_slug: str = Field(default="", max_length=80)
 
 
 class JobCreateRequest(BaseModel):
@@ -150,6 +164,17 @@ class BrowseRequest(BaseModel):
     url: str = Field(..., min_length=3, max_length=1000)
 
 
+class WebSearchRequest(BaseModel):
+    query: str = Field(..., min_length=1, max_length=500)
+    max_results: int = Field(default=6, ge=1, le=12)
+
+
+class AskPageRequest(BaseModel):
+    url: str = Field(..., min_length=3, max_length=1000)
+    question: str = Field(..., min_length=1, max_length=2000)
+    page_text: str = Field(default="", max_length=20000)
+
+
 class FillFormRequest(BaseModel):
     url: str = Field(..., min_length=3, max_length=1000)
     field_values: Dict[str, str]
@@ -157,8 +182,35 @@ class FillFormRequest(BaseModel):
     confirm_level3: bool = False
 
 
+class SkillCreateRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    description: str = Field(..., min_length=3, max_length=500)
+    system_prompt: str = Field(..., min_length=5, max_length=4000)
+    category: str = Field(default="Custom", max_length=60)
+
+
+class LearnRequest(BaseModel):
+    title: str = Field(..., min_length=2, max_length=200)
+    content: str = Field(..., min_length=5, max_length=30000)
+    source_type: str = Field(default="web", max_length=40)
+    source_ref: str = Field(default="", max_length=500)
+    auto_build_skill: bool = False
+
+
+class CodeRunRequest(BaseModel):
+    code: str = Field(..., min_length=1, max_length=25000)
+    filename: str = Field(default="", max_length=120)
+
+
 class EvolvePromptRequest(BaseModel):
     prompt: str = Field(..., min_length=3, max_length=2000)
+
+
+class LlmSettingsRequest(BaseModel):
+    llm_mode: str = Field(default="auto", pattern="^(auto|ollama|gemini)$")
+    ollama_model: str = Field(default="", max_length=120)
+    gemini_model: str = Field(default="", max_length=120)
+    gemini_api_key: str = Field(default="", max_length=300)
 
 
 # ---------- Core Endpoints ----------
@@ -196,7 +248,11 @@ def get_messages() -> Dict[str, Any]:
 
 @app.post("/api/chat")
 async def post_chat(payload: ChatRequest) -> Dict[str, Any]:
-    return await handle_user_command(payload.message)
+    return await handle_user_command(
+        payload.message,
+        thinking_mode=payload.thinking_mode,
+        skill_slug=payload.skill_slug,
+    )
 
 
 @app.get("/api/tasks")
@@ -374,6 +430,105 @@ def get_browser_screenshot(filename: str) -> FileResponse:
     if not os.path.isfile(full_path):
         raise HTTPException(status_code=404, detail="Screenshot not found")
     return FileResponse(full_path, media_type="image/png")
+
+
+@app.post("/api/browser/search")
+def api_web_search(payload: WebSearchRequest) -> Dict[str, Any]:
+    try:
+        return web_search(payload.query, payload.max_results)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/browser/ask")
+def api_ask_page(payload: AskPageRequest) -> Dict[str, Any]:
+    prompt = f"Based on the webpage ({payload.url}), answer: {payload.question}"
+    llm_res, provider = _query_neural_brain(
+        prompt,
+        skill_slug="comet-web-researcher",
+        thinking_mode="fast",
+        extra_context=payload.page_text[:10000],
+    )
+    if llm_res:
+        _, clean = _split_thinking_block(llm_res["reply"])
+        return {"answer": clean, "provider": f"{provider} ({llm_res['model']})"}
+    snippet = payload.page_text.strip()[:900]
+    return {
+        "answer": f"Page Copilot Summary for {payload.url}:\n\n{snippet}...\n\n(Connect Gemini API or Ollama for deeper Q&A on this page.)",
+        "provider": "Deterministic Extractor",
+    }
+
+
+# ---------- Opus Skills & Autonomous Learning Endpoints ----------
+
+
+@app.get("/api/skills")
+def api_list_skills() -> Dict[str, Any]:
+    return {"skills": list_skills()}
+
+
+@app.post("/api/skills")
+def api_create_skill(payload: SkillCreateRequest) -> Dict[str, Any]:
+    return {
+        "skill": create_skill(
+            name=payload.name,
+            description=payload.description,
+            system_prompt=payload.system_prompt,
+            category=payload.category,
+            source="user",
+        )
+    }
+
+
+@app.patch("/api/skills/{skill_id}/toggle")
+def api_toggle_skill(skill_id: int) -> Dict[str, Any]:
+    try:
+        return {"skill": toggle_skill(skill_id)}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.delete("/api/skills/{skill_id}")
+def api_delete_skill(skill_id: int) -> Dict[str, Any]:
+    if not delete_skill(skill_id):
+        raise HTTPException(status_code=404, detail="Custom skill not found or built-in skill cannot be deleted")
+    return {"deleted": True, "id": skill_id}
+
+
+@app.get("/api/knowledge")
+def api_list_knowledge() -> Dict[str, Any]:
+    return {"knowledge": list_knowledge()}
+
+
+@app.post("/api/knowledge/learn")
+def api_learn_knowledge(payload: LearnRequest) -> Dict[str, Any]:
+    return learn_from_content(
+        title=payload.title,
+        content=payload.content,
+        source_type=payload.source_type,
+        source_ref=payload.source_ref,
+        auto_build_skill=payload.auto_build_skill,
+    )
+
+
+@app.delete("/api/knowledge/{item_id}")
+def api_delete_knowledge(item_id: int) -> Dict[str, Any]:
+    if not delete_knowledge(item_id):
+        raise HTTPException(status_code=404, detail="Knowledge item not found")
+    return {"deleted": True, "id": item_id}
+
+
+# ---------- Code & Build Studio Endpoints ----------
+
+
+@app.get("/api/code/files")
+def api_code_files() -> Dict[str, Any]:
+    return {"files": list_workspace_files()}
+
+
+@app.post("/api/code/run")
+def api_code_run(payload: CodeRunRequest) -> Dict[str, Any]:
+    return run_python_sandbox(payload.code, payload.filename)
 
 
 # ---------- AI Job Hunter Endpoints ----------
@@ -554,4 +709,35 @@ def get_logs() -> Dict[str, Any]:
 def get_settings() -> Dict[str, Any]:
     with get_db() as conn:
         rows = conn.execute("SELECT key, value, updated_at FROM settings ORDER BY key").fetchall()
-    return {"settings": rows_to_dicts(rows)}
+    items = rows_to_dicts(rows)
+    for item in items:
+        if item["key"] == "gemini_api_key" and item["value"]:
+            item["value"] = "********" + item["value"][-4:]
+    return {"settings": items}
+
+
+@app.post("/api/settings/llm")
+def update_llm_settings(payload: LlmSettingsRequest) -> Dict[str, Any]:
+    now = utc_now()
+    updates = {"llm_mode": payload.llm_mode.strip().lower()}
+    if payload.ollama_model.strip():
+        updates["ollama_model"] = payload.ollama_model.strip()
+    if payload.gemini_model.strip():
+        updates["gemini_model"] = payload.gemini_model.strip()
+    if payload.gemini_api_key.strip():
+        updates["gemini_api_key"] = payload.gemini_api_key.strip()
+
+    with get_db() as conn:
+        for key, value in updates.items():
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                (key, value, now),
+            )
+        conn.execute(
+            """
+            INSERT INTO activity_logs (agent_name, action, permission_level, status, details, created_at)
+            VALUES ('Central Orchestrator', 'Updated LLM Router', 2, 'success', ?, ?)
+            """,
+            (f"LLM mode set to {updates['llm_mode']}", now),
+        )
+    return {"updated": True, "llm_mode": updates["llm_mode"]}

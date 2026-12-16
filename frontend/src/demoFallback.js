@@ -453,5 +453,52 @@ export async function handleDemoApi(path, options = {}) {
   }
 
   if (path === "/api/evolve/list") return { evolutions: state.evolutions };
+
+  if (path === "/api/skills" && method === "GET") {
+    return {
+      skills: state.skills || [
+        { id: 1, slug: "opus-deep-think", name: "Opus Deep Thinker", category: "Reasoning", description: "First-principles decomposition & edge-case verification.", system_prompt: "Think step-by-step from first principles.", is_active: 1, source: "builtin", usage_count: 3 },
+        { id: 2, slug: "claude-code-architect", name: "Code & App Architect", category: "Coding", description: "Full-stack React, Python, FastAPI & SQLite engineering.", system_prompt: "Write clean, modular, production-ready code.", is_active: 1, source: "builtin", usage_count: 2 },
+        { id: 3, slug: "comet-web-researcher", name: "Comet & Atlas Web Researcher", category: "Browsing", description: "Live web search, browsing & cited synthesis.", system_prompt: "Search the web and cite primary sources.", is_active: 1, source: "builtin", usage_count: 1 },
+        { id: 4, slug: "skill-forger", name: "Autonomous Skill Developer", category: "Learning", description: "Learns from pages & files into reusable Skills.", system_prompt: "Distill workflows into reusable Skills.", is_active: 1, source: "builtin", usage_count: 1 },
+      ],
+    };
+  }
+
+  if (path === "/api/skills" && method === "POST") {
+    const existing = state.skills || [];
+    const created = { id: Date.now(), slug: (body.name || "skill").toLowerCase().replace(/[^a-z0-9]+/g, "-"), ...body, is_active: 1, source: "user", usage_count: 0 };
+    state.skills = [created, ...existing];
+    saveState(state);
+    return { skill: created };
+  }
+
+  if (path === "/api/knowledge" && method === "GET") return { knowledge: state.knowledge || [] };
+  if (path === "/api/knowledge/learn" && method === "POST") {
+    const item = { id: Date.now(), title: body.title || "Learned Note", source_type: body.source_type || "web", source_ref: body.source_ref || "", summary: (body.content || "").slice(0, 260), tags: "learned, ai", created_at: now };
+    state.knowledge = [item, ...(state.knowledge || [])];
+    saveState(state);
+    return { knowledge: item, skill: null };
+  }
+
+  if (path === "/api/browser/search" && method === "POST") {
+    return {
+      query: body.query,
+      engine: "Cloud Demo Search",
+      results: [
+        { title: `Research Result for "${body.query}"`, url: "https://example.com", snippet: "Run the local FastAPI backend on port 8000 for live DuckDuckGo web search & Playwright Chromium browsing." },
+      ],
+    };
+  }
+
+  if (path === "/api/browser/ask" && method === "POST") {
+    return { answer: `Page Copilot Summary for ${body.url}: ${(body.page_text || "").slice(0, 400)}`, provider: "Cloud Demo Copilot" };
+  }
+
+  if (path === "/api/code/files") return { files: state.codeFiles || [] };
+  if (path === "/api/code/run" && method === "POST") {
+    return { exit_code: 0, stdout: "[Demo Mode] Connect local FastAPI backend on port 8000 to execute Python in your workspace.", stderr: "", saved_filename: body.filename || "" };
+  }
+
   return { ok: true };
 }

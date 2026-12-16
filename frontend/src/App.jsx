@@ -32,11 +32,17 @@ export default function App() {
       return null;
     }
   });
-  const [authModal, setAuthModal] = useState(null); // null | "login" | "signup"
+  const [authModal, setAuthModal] = useState(null);
 
-  // Workspace data
+  // Core Workspace data
   const [health, setHealth] = useState(null);
   const [messages, setMessages] = useState([]);
+  const [skills, setSkills] = useState([]);
+  const [knowledge, setKnowledge] = useState([]);
+  const [codeFiles, setCodeFiles] = useState([]);
+  const [evolutions, setEvolutions] = useState([]);
+
+  // Job Hunter data
   const [jobData, setJobData] = useState({ profile: null, jobs: [] });
   const [hiddenRadar, setHiddenRadar] = useState({ active_resume: "", presets: [] });
   const [referrals, setReferrals] = useState([]);
@@ -44,7 +50,7 @@ export default function App() {
   const [documents, setDocuments] = useState([]);
   const [diagnostics, setDiagnostics] = useState(null);
 
-  // Forms & interactive drafts
+  // Interactive Job drafts
   const [applyDraft, setApplyDraft] = useState(null);
   const [refTargetJob, setRefTargetJob] = useState(null);
   const [refForm, setRefForm] = useState({ referrer_name: "", referrer_email: "", post_context: "" });
@@ -68,23 +74,34 @@ export default function App() {
     notes: "",
   });
 
-  // Chat & files
+  // Chat, Deep Think, Skills & LLM router
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [chatNotice, setChatNotice] = useState("");
   const [fileNotice, setFileNotice] = useState("");
+  const [llmMode, setLlmMode] = useState("auto");
+  const [hasGeminiKey, setHasGeminiKey] = useState(false);
+  const [thinkingMode, setThinkingMode] = useState("deep");
+  const [selectedSkill, setSelectedSkill] = useState("");
 
-  // Browser inspector
+  // AI Browser (Search + Browse + Page Copilot + Form Auto-Fill)
   const [browserUrl, setBrowserUrl] = useState("httpbin.org/forms/post");
   const [browsing, setBrowsing] = useState(false);
   const [browseResult, setBrowseResult] = useState(null);
+  const [searchResults, setSearchResults] = useState(null);
+  const [pageAnswer, setPageAnswer] = useState(null);
+  const [askingPage, setAskingPage] = useState(false);
   const [formValues, setFormValues] = useState({});
   const [confirmL3, setConfirmL3] = useState(false);
   const [filling, setFilling] = useState(false);
   const [browserNotice, setBrowserNotice] = useState("");
 
+  // Code & Evolve Studio
+  const [codeOutput, setCodeOutput] = useState(null);
+  const [runningCode, setRunningCode] = useState(false);
+
   const loadAll = async () => {
-    const [h, m, j, p, docs, diag, radar, refs] = await Promise.all([
+    const [h, m, j, p, docs, diag, radar, refs, settingsRes, sk, kn, cf, ev] = await Promise.all([
       apiFetch("/api/health"),
       apiFetch("/api/messages"),
       apiFetch("/api/jobs"),
@@ -93,9 +110,18 @@ export default function App() {
       apiFetch("/api/evolve/diagnostics"),
       apiFetch("/api/jobs/hidden-radar"),
       apiFetch("/api/jobs/referrals"),
+      apiFetch("/api/settings"),
+      apiFetch("/api/skills"),
+      apiFetch("/api/knowledge"),
+      apiFetch("/api/code/files"),
+      apiFetch("/api/evolve/list"),
     ]);
     setHealth(h);
     setMessages(m.messages || []);
+    setSkills(sk.skills || []);
+    setKnowledge(kn.knowledge || []);
+    setCodeFiles(cf.files || []);
+    setEvolutions(ev.evolutions || []);
     setJobData(j || { profile: null, jobs: [] });
     if (j?.profile) {
       setProfileForm({
@@ -113,6 +139,9 @@ export default function App() {
     setDiagnostics(diag);
     setHiddenRadar(radar || { active_resume: "", presets: [] });
     setReferrals(refs.referrals || []);
+    const settingsMap = Object.fromEntries((settingsRes?.settings || []).map((s) => [s.key, s.value]));
+    if (settingsMap.llm_mode) setLlmMode(settingsMap.llm_mode);
+    setHasGeminiKey(Boolean(settingsMap.gemini_api_key));
   };
 
   useEffect(() => {
@@ -154,13 +183,207 @@ export default function App() {
     setSending(true);
     setInput("");
     try {
-      await apiFetch("/api/chat", { method: "POST", body: JSON.stringify({ message: text }) });
+      await apiFetch("/api/chat", {
+        method: "POST",
+        body: JSON.stringify({
+          message: text,
+          thinking_mode: thinkingMode,
+          skill_slug: selectedSkill,
+        }),
+      });
       await loadAll();
     } finally {
       setSending(false);
     }
   };
 
+  const handleLlmModeChange = async (nextMode) => {
+    setLlmMode(nextMode);
+    await apiFetch("/api/settings/llm", {
+      method: "POST",
+      body: JSON.stringify({ llm_mode: nextMode }),
+    });
+    const label = nextMode === "ollama" ? "Local Llama (Ollama)" : nextMode === "gemini" ? "Gemini API" : "Auto (Llama → Gemini)";
+    setChatNotice(`Switched AI brain to ${label}.`);
+    await loadAll();
+  };
+
+  const handleSaveGeminiKey = async (apiKey) => {
+    const trimmed = (apiKey || "").trim();
+    if (!trimmed) return;
+    await apiFetch("/api/settings/llm", {
+      method: "POST",
+      body: JSON.stringify({ llm_mode: llmMode, gemini_api_key: trimmed }),
+    });
+    setHasGeminiKey(true);
+    setChatNotice("Gemini API key saved.");
+    await loadAll();
+  };
+
+  // Skills & Learning handlers
+  const handleCreateSkill = async (payload) => {
+    const res = await apiFetch("/api/skills", { method: "POST", body: JSON.stringify(payload) });
+    setChatNotice(`Skill '${res.skill?.name || payload.name}' created & activated.`);
+    await loadAll();
+  };
+
+  const handleToggleSkill = async (skillId) => {
+    await apiFetch(`/api/skills/${skillId}/toggle`, { method: "PATCH" });
+    await loadAll();
+  };
+
+  const handleDeleteSkill = async (skillId) => {
+    await apiFetch(`/api/skills/${skillId}`, { method: "DELETE" });
+    await loadAll();
+  };
+
+  const handleLearnKnowledge = async (payload) => {
+    const res = await apiFetch("/api/knowledge/learn", { method: "POST", body: JSON.stringify(payload) });
+    const skillNote = res.skill ? ` + forged skill '${res.skill.name}'` : "";
+    setChatNotice(`Learned '${res.knowledge?.title || payload.title}'${skillNote}.`);
+    await loadAll();
+    return res;
+  };
+
+  const handleDeleteKnowledge = async (id) => {
+    await apiFetch(`/api/knowledge/${id}`, { method: "DELETE" });
+    await loadAll();
+  };
+
+  // Code & Self-Evolve handlers
+  const handleRunCode = async (code, filename = "") => {
+    setRunningCode(true);
+    try {
+      const res = await apiFetch("/api/code/run", {
+        method: "POST",
+        body: JSON.stringify({ code, filename }),
+      });
+      setCodeOutput(res);
+      await loadAll();
+      return res;
+    } finally {
+      setRunningCode(false);
+    }
+  };
+
+  const handleAutoHeal = async () => {
+    const res = await apiFetch("/api/evolve/heal", { method: "POST" });
+    setJobNotice(res.summary || "Auto-Heal completed.");
+    await loadAll();
+  };
+
+  const handleProposeEvolution = async (prompt) => {
+    const res = await apiFetch("/api/evolve/propose", { method: "POST", body: JSON.stringify({ prompt }) });
+    await loadAll();
+    return res.evolution;
+  };
+
+  const handleApplyEvolution = async (evoId) => {
+    const res = await apiFetch(`/api/evolve/apply/${evoId}`, { method: "POST" });
+    setJobNotice(res.message || "Evolution applied & hot-reloaded.");
+    await loadAll();
+  };
+
+  // Browser Search, Browse & Page Copilot
+  const handleWebSearch = async (query) => {
+    if (!query.trim() || browsing) return;
+    setBrowsing(true);
+    setBrowserNotice("");
+    try {
+      const res = await apiFetch("/api/browser/search", {
+        method: "POST",
+        body: JSON.stringify({ query: query.trim(), max_results: 6 }),
+      });
+      setSearchResults(res);
+      setBrowserNotice(`Found ${(res.results || []).length} live web result(s) for "${query.trim()}".`);
+      await loadAll();
+    } finally {
+      setBrowsing(false);
+    }
+  };
+
+  const handleBrowseWeb = async (e, overrideUrl) => {
+    e?.preventDefault();
+    const target = (overrideUrl || browserUrl).trim();
+    if (!target || browsing) return;
+    setBrowserUrl(target);
+    setBrowsing(true);
+    setBrowserNotice("");
+    setPageAnswer(null);
+    setConfirmL3(false);
+    try {
+      const res = await apiFetch("/api/browser/browse", { method: "POST", body: JSON.stringify({ url: target }) });
+      setBrowseResult(res);
+      const init = {};
+      (res.fields || []).forEach((f) => {
+        init[f.selector] = "";
+      });
+      setFormValues(init);
+      setBrowserNotice(`Loaded ${res.page_title} · ${(res.fields || []).length} form field(s) detected.`);
+      await loadAll();
+    } finally {
+      setBrowsing(false);
+    }
+  };
+
+  const handleAskPage = async (question) => {
+    if (!browseResult || !question.trim() || askingPage) return;
+    setAskingPage(true);
+    try {
+      const res = await apiFetch("/api/browser/ask", {
+        method: "POST",
+        body: JSON.stringify({
+          url: browseResult.url,
+          question: question.trim(),
+          page_text: browseResult.summary || "",
+        }),
+      });
+      setPageAnswer(res);
+    } finally {
+      setAskingPage(false);
+    }
+  };
+
+  const handleAutoFillProfile = () => {
+    if (!browseResult?.fields?.length) return;
+    const prof = jobData.profile || {};
+    const next = { ...formValues };
+    browseResult.fields.forEach((f) => {
+      const k = `${f.label} ${f.name} ${f.placeholder}`.toLowerCase();
+      if (k.includes("name")) next[f.selector] = prof.candidate_name || user?.name || "Your Name";
+      else if (k.includes("email") || k.includes("mail")) next[f.selector] = prof.candidate_email || user?.email || "you@example.com";
+      else if (k.includes("city") || k.includes("location")) next[f.selector] = prof.target_location || "Worldwide / Remote";
+      else if (k.includes("note") || k.includes("comment")) next[f.selector] = `Available ${prof.availability || "immediately"}.`;
+    });
+    setFormValues(next);
+    setBrowserNotice("Matched your global profile into the form fields.");
+  };
+
+  const handleFillForm = async (submit) => {
+    if (!browseResult || filling) return;
+    setFilling(true);
+    try {
+      const res = await apiFetch("/api/browser/fill-form", {
+        method: "POST",
+        body: JSON.stringify({
+          url: browseResult.url,
+          field_values: formValues,
+          submit,
+          confirm_level3: submit && confirmL3,
+        }),
+      });
+      setBrowserNotice(
+        res.submitted
+          ? `Level 3 approved: submitted ${res.filled_fields.length} field(s).`
+          : `Level 2 preview: filled ${res.filled_fields.length} field(s) safely.`
+      );
+      await loadAll();
+    } finally {
+      setFilling(false);
+    }
+  };
+
+  // Job Hunter handlers
   const handleSaveProfile = async (e) => {
     e.preventDefault();
     await apiFetch("/api/jobs/profile", { method: "PUT", body: JSON.stringify(profileForm) });
@@ -248,66 +471,6 @@ export default function App() {
     await loadAll();
   };
 
-  const handleBrowseWeb = async (e) => {
-    e?.preventDefault();
-    if (!browserUrl.trim() || browsing) return;
-    setBrowsing(true);
-    setBrowserNotice("");
-    setConfirmL3(false);
-    try {
-      const res = await apiFetch("/api/browser/browse", { method: "POST", body: JSON.stringify({ url: browserUrl }) });
-      setBrowseResult(res);
-      const init = {};
-      (res.fields || []).forEach((f) => {
-        init[f.selector] = "";
-      });
-      setFormValues(init);
-      setBrowserNotice(`Detected ${(res.fields || []).length} field(s) on ${res.page_title}.`);
-      await loadAll();
-    } finally {
-      setBrowsing(false);
-    }
-  };
-
-  const handleAutoFillProfile = () => {
-    if (!browseResult?.fields?.length) return;
-    const prof = jobData.profile || {};
-    const next = { ...formValues };
-    browseResult.fields.forEach((f) => {
-      const k = `${f.label} ${f.name} ${f.placeholder}`.toLowerCase();
-      if (k.includes("name")) next[f.selector] = prof.candidate_name || user?.name || "Your Name";
-      else if (k.includes("email") || k.includes("mail")) next[f.selector] = prof.candidate_email || user?.email || "you@example.com";
-      else if (k.includes("city") || k.includes("location")) next[f.selector] = prof.target_location || "Worldwide / Remote";
-      else if (k.includes("note") || k.includes("comment")) next[f.selector] = `Available ${prof.availability || "immediately"}.`;
-    });
-    setFormValues(next);
-    setBrowserNotice("Matched your global profile into the form fields.");
-  };
-
-  const handleFillForm = async (submit) => {
-    if (!browseResult || filling) return;
-    setFilling(true);
-    try {
-      const res = await apiFetch("/api/browser/fill-form", {
-        method: "POST",
-        body: JSON.stringify({
-          url: browseResult.url,
-          field_values: formValues,
-          submit,
-          confirm_level3: submit && confirmL3,
-        }),
-      });
-      setBrowserNotice(
-        res.submitted
-          ? `Level 3 approved: submitted ${res.filled_fields.length} field(s).`
-          : `Level 2 preview: filled ${res.filled_fields.length} field(s) safely.`
-      );
-      await loadAll();
-    } finally {
-      setFilling(false);
-    }
-  };
-
   if (!user) {
     return (
       <>
@@ -339,10 +502,29 @@ export default function App() {
       onLogout={handleLogout}
       isCloudDemo={health?.mode === "cloud_demo"}
       onRefresh={loadAll}
+      messages={messages}
+      skills={skills}
+      knowledge={knowledge}
+      codeFiles={codeFiles}
+      evolutions={evolutions}
+      thinkingMode={thinkingMode}
+      setThinkingMode={setThinkingMode}
+      selectedSkill={selectedSkill}
+      setSelectedSkill={setSelectedSkill}
+      handleCreateSkill={handleCreateSkill}
+      handleToggleSkill={handleToggleSkill}
+      handleDeleteSkill={handleDeleteSkill}
+      handleLearnKnowledge={handleLearnKnowledge}
+      handleDeleteKnowledge={handleDeleteKnowledge}
+      handleRunCode={handleRunCode}
+      codeOutput={codeOutput}
+      runningCode={runningCode}
+      handleAutoHeal={handleAutoHeal}
+      handleProposeEvolution={handleProposeEvolution}
+      handleApplyEvolution={handleApplyEvolution}
       jobData={jobData}
       hiddenRadar={hiddenRadar}
       referrals={referrals}
-      messages={messages}
       documents={documents}
       permissions={permissions}
       diagnostics={diagnostics}
@@ -373,6 +555,10 @@ export default function App() {
       sending={sending}
       handleSend={handleSend}
       chatNotice={chatNotice}
+      llmMode={llmMode}
+      hasGeminiKey={hasGeminiKey}
+      onChangeLlmMode={handleLlmModeChange}
+      onSaveGeminiKey={handleSaveGeminiKey}
       handleFileUpload={handleFileUpload}
       handleDeleteDoc={handleDeleteDoc}
       fileNotice={fileNotice}
@@ -380,7 +566,12 @@ export default function App() {
       setBrowserUrl={setBrowserUrl}
       browsing={browsing}
       browseResult={browseResult}
+      searchResults={searchResults}
+      handleWebSearch={handleWebSearch}
       handleBrowseWeb={handleBrowseWeb}
+      handleAskPage={handleAskPage}
+      pageAnswer={pageAnswer}
+      askingPage={askingPage}
       formValues={formValues}
       setFormValues={setFormValues}
       handleAutoFillProfile={handleAutoFillProfile}
