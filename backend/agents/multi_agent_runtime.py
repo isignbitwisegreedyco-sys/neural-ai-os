@@ -238,6 +238,7 @@ async def execute_plan(payload: Dict[str, Any]) -> Dict[str, Any]:
         "elapsed_ms": round((time.monotonic() - started) * 1000),
         "plan": plan_to_dict(plan),
         "steps": states,
-        "persistence": "not_yet_cloud_backed",
-        "note": "This execution endpoint runs real registered actions but does not yet persist run history to Supabase.",
+        # The API layer persists this result to the authenticated Supabase account.
+        # The runtime itself remains stateless and never writes user data locally.
+        "persistence": "pending_api_persistence",
     }
