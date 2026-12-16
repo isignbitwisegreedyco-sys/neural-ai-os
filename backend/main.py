@@ -1024,3 +1024,117 @@ def get_hopin_public_market_report() -> Dict[str, Any]:
         return fetch_market_report()
     except HopinSourceError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+
+# ---------- Cloud-only Profile, Memory & Knowledge APIs ----------
+
+class CloudProfileUpdateRequest(BaseModel):
+    display_name: str = Field(default="", max_length=160)
+    profile: Dict[str, Any] = Field(default_factory=dict)
+
+
+class CloudMemoryCreateRequest(BaseModel):
+    category: str = Field(default="general", min_length=1, max_length=60)
+    memory_key: str = Field(..., min_length=1, max_length=120)
+    memory_value: Any
+
+
+class CloudKnowledgeCreateRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    source_type: str = Field(default="user", max_length=40)
+    source_ref: str = Field(default="", max_length=1000)
+    content_text: str = Field(..., min_length=1, max_length=80000)
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+@app.get("/api/cloud/profile")
+def cloud_get_profile(authorization: str | None = Header(default=None)) -> Dict[str, Any]:
+    user = _cloud_user(authorization)
+    services = _cloud_runtime()
+    try:
+        result = services.data.admin.table("profiles").select("*").eq("user_id", user["id"]).limit(1).execute()
+        profile = result.data[0] if result.data else {"user_id": user["id"], "display_name": "", "profile_json": {}}
+        return {"profile": profile, "storage": "cloud"}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Could not load cloud profile") from exc
+
+
+@app.put("/api/cloud/profile")
+def cloud_update_profile(
+    payload: CloudProfileUpdateRequest,
+    authorization: str | None = Header(default=None),
+) -> Dict[str, Any]:
+    user = _cloud_user(authorization)
+    try:
+        profile = _cloud_runtime().data.upsert_profile(user["id"], {
+            "display_name": payload.display_name,
+            "profile_json": payload.profile,
+            "updated_at": utc_now(),
+        })
+        return {"profile": profile, "storage": "cloud"}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Could not save cloud profile") from exc
+
+
+@app.get("/api/cloud/memories")
+def cloud_list_memories(
+    authorization: str | None = Header(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> Dict[str, Any]:
+    user = _cloud_user(authorization)
+    try:
+        rows = _cloud_runtime().data.list_owned("memories", user["id"], limit)
+        return {"memories": rows, "count": len(rows), "storage": "cloud"}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Could not load cloud memories") from exc
+
+
+@app.post("/api/cloud/memories")
+def cloud_create_memory(
+    payload: CloudMemoryCreateRequest,
+    authorization: str | None = Header(default=None),
+) -> Dict[str, Any]:
+    user = _cloud_user(authorization)
+    try:
+        row = _cloud_runtime().data.insert_owned("memories", user["id"], {
+            "category": payload.category,
+            "memory_key": payload.memory_key,
+            "memory_value": payload.memory_value,
+        })
+        return {"memory": row, "storage": "cloud"}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Could not save cloud memory") from exc
+
+
+@app.get("/api/cloud/knowledge")
+def cloud_list_knowledge(
+    authorization: str | None = Header(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> Dict[str, Any]:
+    user = _cloud_user(authorization)
+    try:
+        rows = _cloud_runtime().data.list_owned("knowledge_items", user["id"], limit)
+        return {"items": rows, "count": len(rows), "storage": "cloud"}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Could not load cloud knowledge") from exc
+
+
+@app.post("/api/cloud/knowledge")
+def cloud_create_knowledge(
+    payload: CloudKnowledgeCreateRequest,
+    authorization: str | None = Header(default=None),
+) -> Dict[str, Any]:
+    user = _cloud_user(authorization)
+    try:
+        row = _cloud_runtime().data.insert_owned("knowledge_items", user["id"], {
+            "title": payload.title,
+            "source_type": payload.source_type,
+            "source_ref": payload.source_ref,
+            "content_text": payload.content_text,
+            "metadata": payload.metadata,
+        })
+        return {"item": row, "storage": "cloud"}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Could not save cloud knowledge") from exc
+
