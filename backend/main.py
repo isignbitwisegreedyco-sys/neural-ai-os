@@ -1138,3 +1138,97 @@ def cloud_create_knowledge(
     except Exception as exc:
         raise HTTPException(status_code=502, detail="Could not save cloud knowledge") from exc
 
+
+
+
+# ---------- Cloud-only Conversation & Chat History APIs ----------
+
+class CloudConversationCreateRequest(BaseModel):
+    title: str = Field(default="New conversation", min_length=1, max_length=200)
+
+
+class CloudMessageCreateRequest(BaseModel):
+    role: str = Field(default="user", pattern="^(user|assistant|system|agent)$")
+    content: str = Field(..., min_length=1, max_length=30000)
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+@app.get("/api/cloud/conversations")
+def cloud_list_conversations(
+    authorization: str | None = Header(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+) -> Dict[str, Any]:
+    user = _cloud_user(authorization)
+    try:
+        rows = _cloud_runtime().data.list_owned("conversations", user["id"], limit)
+        return {"conversations": rows, "count": len(rows), "storage": "cloud"}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Could not load cloud conversations") from exc
+
+
+@app.post("/api/cloud/conversations")
+def cloud_create_conversation(
+    payload: CloudConversationCreateRequest,
+    authorization: str | None = Header(default=None),
+) -> Dict[str, Any]:
+    user = _cloud_user(authorization)
+    try:
+        row = _cloud_runtime().data.insert_owned("conversations", user["id"], {"title": payload.title})
+        return {"conversation": row, "storage": "cloud"}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Could not create cloud conversation") from exc
+
+
+@app.get("/api/cloud/conversations/{conversation_id}/messages")
+def cloud_list_messages(
+    conversation_id: str,
+    authorization: str | None = Header(default=None),
+    limit: int = Query(default=200, ge=1, le=500),
+) -> Dict[str, Any]:
+    user = _cloud_user(authorization)
+    services = _cloud_runtime()
+    try:
+        owned = services.data.admin.table("conversations").select("id").eq(
+            "user_id", user["id"]
+        ).eq("id", conversation_id).limit(1).execute()
+        if not owned.data:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        result = services.data.admin.table("messages").select("*").eq(
+            "user_id", user["id"]
+        ).eq("conversation_id", conversation_id).order("created_at").limit(limit).execute()
+        return {"messages": result.data or [], "count": len(result.data or []), "storage": "cloud"}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Could not load cloud messages") from exc
+
+
+@app.post("/api/cloud/conversations/{conversation_id}/messages")
+def cloud_append_message(
+    conversation_id: str,
+    payload: CloudMessageCreateRequest,
+    authorization: str | None = Header(default=None),
+) -> Dict[str, Any]:
+    user = _cloud_user(authorization)
+    services = _cloud_runtime()
+    try:
+        owned = services.data.admin.table("conversations").select("id").eq(
+            "user_id", user["id"]
+        ).eq("id", conversation_id).limit(1).execute()
+        if not owned.data:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        row = services.data.insert_owned("messages", user["id"], {
+            "conversation_id": conversation_id,
+            "role": payload.role,
+            "content": payload.content,
+            "metadata": payload.metadata,
+        })
+        services.data.admin.table("conversations").update({
+            "updated_at": utc_now()
+        }).eq("user_id", user["id"]).eq("id", conversation_id).execute()
+        return {"message": row, "storage": "cloud"}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Could not save cloud message") from exc
+
