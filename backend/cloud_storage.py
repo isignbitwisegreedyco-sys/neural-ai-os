@@ -157,8 +157,11 @@ class CloudDataStore:
             ).execute()
             return int(result.data or 0)
         except Exception as exc:
-            if "USER_STORAGE_QUOTA_EXCEEDED" in str(exc):
-                raise CloudQuotaExceeded("Your cloud storage quota has been reached") from exc
+            message = str(exc)
+            if "USER_STORAGE_QUOTA_EXCEEDED" in message:
+                raise CloudQuotaExceeded("Your per-user cloud storage quota has been reached") from exc
+            if "GLOBAL_STORAGE_BUDGET_REACHED" in message:
+                raise CloudQuotaExceeded("The product's shared free cloud-storage budget has been reached") from exc
             raise
 
     def release_storage(self, user_id: str, byte_count: int) -> int:
@@ -290,12 +293,16 @@ class CloudServices:
             )
             return row
         except Exception:
+            cleanup_succeeded = True
             if uploaded:
                 try:
                     self.objects.delete_object(uploaded["object_key"])
                 except Exception:
-                    pass
-            self.data.release_storage(user_id, len(content))
+                    # Keep the reservation if cleanup failed; conservative accounting
+                    # prevents orphaned objects from making the quota look smaller.
+                    cleanup_succeeded = False
+            if cleanup_succeeded:
+                self.data.release_storage(user_id, len(content))
             raise
 
     def delete_document(self, user_id: str, document_id: str) -> bool:
