@@ -10,11 +10,7 @@ import re
 import uuid
 from dataclasses import dataclass
 from io import BytesIO
-from typing import Any, Dict, Optional
-
-import boto3
-from botocore.config import Config as BotoConfig
-from supabase import Client, create_client
+from typing import Any, Dict, List, Optional
 
 
 class CloudStorageNotConfigured(RuntimeError):
@@ -23,6 +19,31 @@ class CloudStorageNotConfigured(RuntimeError):
 
 class CloudQuotaExceeded(RuntimeError):
     """Raised before an upload would exceed an application-enforced free quota."""
+
+
+@dataclass(frozen=True)
+class SupabaseAuthConfig:
+    supabase_url: str
+    supabase_anon_key: str
+    supabase_service_role_key: str
+
+    @classmethod
+    def from_env(cls) -> "SupabaseAuthConfig":
+        values = {
+            "SUPABASE_URL": os.getenv("SUPABASE_URL", "").strip(),
+            "SUPABASE_ANON_KEY": os.getenv("SUPABASE_ANON_KEY", "").strip(),
+            "SUPABASE_SERVICE_ROLE_KEY": os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip(),
+        }
+        missing = [name for name, value in values.items() if not value]
+        if missing:
+            raise CloudStorageNotConfigured(
+                "Supabase is not configured. Missing: " + ", ".join(sorted(missing))
+            )
+        return cls(
+            supabase_url=values["SUPABASE_URL"],
+            supabase_anon_key=values["SUPABASE_ANON_KEY"],
+            supabase_service_role_key=values["SUPABASE_SERVICE_ROLE_KEY"],
+        )
 
 
 @dataclass(frozen=True)
@@ -99,12 +120,14 @@ class CloudDataStore:
         "documents", "job_applications", "skills", "user_storage_usage",
     }
 
-    def __init__(self, config: CloudStorageConfig):
+    def __init__(self, config: SupabaseAuthConfig | CloudStorageConfig):
+        from supabase import create_client
+
         self.config = config
-        self.admin: Client = create_client(
+        self.admin = create_client(
             config.supabase_url, config.supabase_service_role_key
         )
-        self.auth_client: Client = create_client(
+        self.auth_client = create_client(
             config.supabase_url, config.supabase_anon_key
         )
 
@@ -118,12 +141,20 @@ class CloudDataStore:
             raise PermissionError("Invalid or expired access token")
         return {"id": str(user.id), "email": getattr(user, "email", None)}
 
-    def list_owned(self, table: str, user_id: str, limit: int = 100) -> list[dict]:
+    def list_owned(
+        self,
+        table: str,
+        user_id: str,
+        limit: int = 100,
+        order_by: str = "created_at",
+        desc: bool = True,
+        filters: Optional[Dict[str, Any]] = None,
+    ) -> List[dict]:
         self._check_table(table)
-        result = (
-            self.admin.table(table).select("*").eq("user_id", user_id)
-            .order("created_at", desc=True).limit(min(max(limit, 1), 500)).execute()
-        )
+        query = self.admin.table(table).select("*").eq("user_id", user_id)
+        for col, val in (filters or {}).items():
+            query = query.eq(col, val)
+        result = query.order(order_by, desc=desc).limit(min(max(limit, 1), 500)).execute()
         return result.data or []
 
     def insert_owned(self, table: str, user_id: str, values: Dict[str, Any]) -> dict:
@@ -145,12 +176,44 @@ class CloudDataStore:
             raise LookupError(f"Owned {table} record was not found")
         return result.data[0]
 
+    def get_profile(self, user_id: str) -> Optional[dict]:
+        result = (
+            self.admin.table("profiles").select("*").eq("user_id", user_id).limit(1).execute()
+        )
+        return result.data[0] if result.data else None
+
     def upsert_profile(self, user_id: str, values: Dict[str, Any]) -> dict:
         result = self.admin.table("profiles").upsert(
             {**values, "user_id": user_id}, on_conflict="user_id"
         ).execute()
         if not result.data:
             raise RuntimeError("Cloud profile upsert did not return a row")
+        return result.data[0]
+
+    def upsert_memory(
+        self,
+        user_id: str,
+        category: str,
+        memory_key: str,
+        memory_value: Any,
+        source_ref: Optional[str] = None,
+        confidence: Optional[float] = None,
+    ) -> dict:
+        payload: Dict[str, Any] = {
+            "user_id": user_id,
+            "category": category,
+            "memory_key": memory_key,
+            "memory_value": memory_value,
+        }
+        if source_ref is not None:
+            payload["source_ref"] = source_ref
+        if confidence is not None:
+            payload["confidence"] = confidence
+        result = self.admin.table("memories").upsert(
+            payload, on_conflict="user_id,category,memory_key"
+        ).execute()
+        if not result.data:
+            raise RuntimeError("Cloud memory upsert did not return a row")
         return result.data[0]
 
     def reserve_storage(
@@ -204,6 +267,9 @@ class CloudObjectStore:
     """Private Cloudflare R2 object store. No local file writes are performed."""
 
     def __init__(self, config: CloudStorageConfig):
+        import boto3
+        from botocore.config import Config as BotoConfig
+
         self.config = config
         self.client = boto3.client(
             "s3",
@@ -309,8 +375,6 @@ class CloudServices:
                 try:
                     self.objects.delete_object(uploaded["object_key"])
                 except Exception:
-                    # Keep the reservation if cleanup failed; conservative accounting
-                    # prevents orphaned objects from making the quota look smaller.
                     cleanup_succeeded = False
             if cleanup_succeeded:
                 self.data.release_storage(user_id, len(content))
@@ -329,8 +393,14 @@ class CloudServices:
         return self.data.list_owned("documents", user_id, limit)
 
 
+def create_cloud_data_store() -> CloudDataStore:
+    """Create Supabase-only data store (for profile, chat, memory, jobs, knowledge, task runs)."""
+    config = SupabaseAuthConfig.from_env()
+    return CloudDataStore(config)
+
+
 def create_cloud_services() -> CloudServices:
-    """Create cloud services or fail clearly; never fall back to local persistence."""
+    """Create full cloud services (Supabase + R2) or fail clearly; never fall back to local persistence."""
     config = CloudStorageConfig.from_env()
     return CloudServices(
         config=config,

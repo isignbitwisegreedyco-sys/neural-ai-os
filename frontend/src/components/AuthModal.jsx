@@ -1,22 +1,72 @@
 import React, { useState } from "react";
-import { ArrowRight, X } from "lucide-react";
+import { AlertCircle, ArrowRight, CheckCircle2, X } from "lucide-react";
+import { isSupabaseConfigured, signInWithEmail, signUpWithEmail } from "../lib/supabase";
 
 export default function AuthModal({ initialMode = "signup", onClose, onAuthenticate }) {
   const [mode, setMode] = useState(initialMode);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [targetRole, setTargetRole] = useState("Any Role");
-  const [targetLocation, setTargetLocation] = useState("Worldwide / Remote");
+  const [targetRole, setTargetRole] = useState("Any suitable role");
+  const [targetLocation, setTargetLocation] = useState("Any location");
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
+  const [infoMsg, setInfoMsg] = useState("");
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    onAuthenticate({
-      name: name.trim() || (email ? email.split("@")[0] : "Guest User"),
-      email: email.trim(),
-      target_role: targetRole.trim() || "Any Role",
-      target_location: targetLocation.trim() || "Worldwide / Remote",
-    });
+    setErrorMsg("");
+    setInfoMsg("");
+
+    if (!isSupabaseConfigured) {
+      setErrorMsg(
+        "Supabase Auth is not configured in frontend/.env (missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY). Add your Supabase project keys to sign in with cloud persistence."
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      if (mode === "signup") {
+        const data = await signUpWithEmail({
+          email: email.trim(),
+          password,
+          name: name.trim() || email.trim().split("@")[0],
+          targetRole: targetRole.trim() || "Any suitable role",
+          targetLocation: targetLocation.trim() || "Any location",
+        });
+        if (!data.session) {
+          setInfoMsg("Check your inbox to confirm your email address, then log in.");
+          setMode("login");
+          return;
+        }
+        await onAuthenticate({
+          id: data.user.id,
+          name: name.trim() || data.user.email?.split("@")[0] || "Account",
+          email: data.user.email || email.trim(),
+          accessToken: data.session.access_token,
+          authProvider: "supabase",
+          target_role: targetRole.trim() || "Any suitable role",
+          target_location: targetLocation.trim() || "Any location",
+        });
+      } else {
+        const data = await signInWithEmail({ email: email.trim(), password });
+        const meta = data.user?.user_metadata || {};
+        await onAuthenticate({
+          id: data.user.id,
+          name: meta.full_name || data.user.email?.split("@")[0] || "Account",
+          email: data.user.email || email.trim(),
+          accessToken: data.session.access_token,
+          authProvider: "supabase",
+          target_role: meta.target_role || "Any suitable role",
+          target_location: meta.target_location || "Any location",
+        });
+      }
+    } catch (err) {
+      setErrorMsg(err?.message || "Authentication failed. Please check your credentials.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -35,14 +85,17 @@ export default function AuthModal({ initialMode = "signup", onClose, onAuthentic
                 N
               </div>
               <span className="font-bold text-sm">NeuralJobs</span>
+              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-stone-100 text-stone-600">
+                {isSupabaseConfigured ? "Supabase Auth" : "Auth Setup Needed"}
+              </span>
             </div>
             <h2 className="text-2xl font-extrabold tracking-tight pt-1">
-              {mode === "signup" ? "Create your free account" : "Welcome back"}
+              {mode === "signup" ? "Create your cloud account" : "Welcome back"}
             </h2>
             <p className="text-xs text-stone-500">
               {mode === "signup"
-                ? "Set up your global job hunt in 10 seconds—any role, anywhere."
-                : "Sign in to continue tracking hidden jobs, applications, and referrals."}
+                ? "Sign up with Supabase Auth to sync your profile, chat, memory, jobs, and knowledge across devices."
+                : "Sign in to load your cloud-persisted workspace and durable agent runs."}
             </p>
           </div>
           <button
@@ -57,7 +110,10 @@ export default function AuthModal({ initialMode = "signup", onClose, onAuthentic
         <div className="grid grid-cols-2 p-1 rounded-xl bg-stone-100 text-xs font-semibold">
           <button
             type="button"
-            onClick={() => setMode("signup")}
+            onClick={() => {
+              setMode("signup");
+              setErrorMsg("");
+            }}
             className={`py-2 rounded-lg transition ${
               mode === "signup" ? "bg-white text-[#111111] shadow-xs" : "text-stone-500"
             }`}
@@ -66,7 +122,10 @@ export default function AuthModal({ initialMode = "signup", onClose, onAuthentic
           </button>
           <button
             type="button"
-            onClick={() => setMode("login")}
+            onClick={() => {
+              setMode("login");
+              setErrorMsg("");
+            }}
             className={`py-2 rounded-lg transition ${
               mode === "login" ? "bg-white text-[#111111] shadow-xs" : "text-stone-500"
             }`}
@@ -74,6 +133,20 @@ export default function AuthModal({ initialMode = "signup", onClose, onAuthentic
             Log in
           </button>
         </div>
+
+        {errorMsg && (
+          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {infoMsg && (
+          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-start gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>{infoMsg}</span>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-3.5 text-sm">
           {mode === "signup" && (
@@ -107,6 +180,7 @@ export default function AuthModal({ initialMode = "signup", onClose, onAuthentic
             <input
               type="password"
               required
+              minLength={6}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
@@ -122,7 +196,7 @@ export default function AuthModal({ initialMode = "signup", onClose, onAuthentic
                   type="text"
                   value={targetRole}
                   onChange={(e) => setTargetRole(e.target.value)}
-                  placeholder="Any Role"
+                  placeholder="Any suitable role"
                   className="w-full px-3 py-2 rounded-xl bg-stone-50 border border-stone-200 focus:bg-white focus:border-[#111111] focus:outline-none text-xs"
                 />
               </div>
@@ -132,7 +206,7 @@ export default function AuthModal({ initialMode = "signup", onClose, onAuthentic
                   type="text"
                   value={targetLocation}
                   onChange={(e) => setTargetLocation(e.target.value)}
-                  placeholder="Worldwide / Remote"
+                  placeholder="Any location"
                   className="w-full px-3 py-2 rounded-xl bg-stone-50 border border-stone-200 focus:bg-white focus:border-[#111111] focus:outline-none text-xs"
                 />
               </div>
@@ -141,29 +215,17 @@ export default function AuthModal({ initialMode = "signup", onClose, onAuthentic
 
           <button
             type="submit"
-            className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-[#111111] hover:bg-stone-800 text-white font-semibold text-sm transition shadow-sm"
+            disabled={submitting}
+            className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-[#111111] hover:bg-stone-800 disabled:opacity-50 text-white font-semibold text-sm transition shadow-sm"
           >
-            {mode === "signup" ? "Start hunting jobs" : "Log in to workspace"}
+            {submitting
+              ? "Authenticating..."
+              : mode === "signup"
+              ? "Create cloud account"
+              : "Log in with Supabase"}
             <ArrowRight className="h-4 w-4" />
           </button>
         </form>
-
-        <div className="pt-2 border-t border-stone-100 text-center">
-          <button
-            type="button"
-            onClick={() =>
-              onAuthenticate({
-                name: "Guest",
-                email: "",
-                target_role: "Any Role",
-                target_location: "Worldwide / Remote",
-              })
-            }
-            className="text-xs font-semibold text-stone-500 hover:text-[#111111] transition"
-          >
-            Continue instantly as Guest →
-          </button>
-        </div>
       </div>
     </div>
   );

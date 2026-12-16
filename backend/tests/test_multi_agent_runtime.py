@@ -9,8 +9,10 @@ class MultiAgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
     def test_registry_separates_active_from_registered(self):
         catalog = {agent["id"]: agent for agent in agent_catalog()}
         self.assertEqual(catalog["research_agent"]["status"], "active")
-        self.assertEqual(catalog["job_hunter"]["status"], "registered")
-        self.assertEqual(catalog["job_hunter"]["actions"], [])
+        self.assertEqual(catalog["job_hunter"]["status"], "active")
+        self.assertIn("jobs.discover", catalog["job_hunter"]["actions"])
+        self.assertEqual(catalog["storage_agent"]["status"], "registered")
+        self.assertEqual(catalog["storage_agent"]["actions"], [])
 
     async def test_independent_actions_execute_and_downstream_waits(self):
         plan = {

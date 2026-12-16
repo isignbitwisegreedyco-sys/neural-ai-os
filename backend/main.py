@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import os
-from typing import Any, Dict
+from typing import Any, Dict, List, Optional
 from io import BytesIO
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from agents import custom_plugins
@@ -62,12 +63,14 @@ from agents.self_evolve import (
     run_diagnostics,
 )
 from database import SCREENSHOTS_DIR, get_db, init_db, rows_to_dicts, utc_now
+from agents.durable_runner import DurableTaskRunner, SupabaseTaskRunStore
 from agents.task_planner import build_job_search_plan, plan_to_dict
 from agents.multi_agent_runtime import agent_catalog, execute_plan
 from integrations.hopin_public import fetch_market_report, HopinSourceError
 from cloud_storage import (
     CloudQuotaExceeded,
     CloudStorageNotConfigured,
+    create_cloud_data_store,
     create_cloud_services,
 )
 
@@ -278,19 +281,45 @@ def get_agents() -> Dict[str, Any]:
 
 class AgentPlanExecuteRequest(BaseModel):
     plan: Dict[str, Any]
+    approved_steps: List[str] = Field(default_factory=list)
 
 
-def _authenticated_cloud_services(authorization: str):
-    if not authorization.startswith("Bearer "):
+class AgentRunRecoverRequest(BaseModel):
+    approved_steps: List[str] = Field(default_factory=list)
+
+
+_cloud_data_store = None
+_durable_runner_instance: Optional[DurableTaskRunner] = None
+
+
+def _get_cloud_data_store():
+    global _cloud_data_store
+    if _cloud_data_store is None:
+        try:
+            _cloud_data_store = create_cloud_data_store()
+        except CloudStorageNotConfigured as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return _cloud_data_store
+
+
+def _authenticated_cloud_data(authorization: str):
+    if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(status_code=401, detail="A Supabase bearer token is required")
+    data = _get_cloud_data_store()
     try:
-        services = create_cloud_services()
-        user = services.data.authenticate(authorization[7:].strip())
-        return services, user
-    except CloudStorageNotConfigured as exc:
-        raise HTTPException(status_code=503, detail="Cloud persistence is not configured") from exc
+        user = data.authenticate(authorization.split(" ", 1)[1].strip())
+        return data, user
     except PermissionError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=401, detail="Invalid or expired cloud session") from exc
+
+
+def _get_durable_runner(data_store) -> DurableTaskRunner:
+    global _durable_runner_instance
+    if _durable_runner_instance is None:
+        _durable_runner_instance = DurableTaskRunner(SupabaseTaskRunStore(data_store))
+    return _durable_runner_instance
 
 
 @app.post("/api/agents/execute-plan")
@@ -299,12 +328,12 @@ async def execute_agent_plan(
     authorization: str = Header(default=""),
 ) -> Dict[str, Any]:
     """Execute a DAG and persist its run and step outcomes to the authenticated cloud account."""
-    services, user = _authenticated_cloud_services(authorization)
+    data, user = _authenticated_cloud_data(authorization)
     user_id = user["id"]
     try:
-        result = await execute_plan(payload.plan)
+        result = await execute_plan(payload.plan, approved_steps=payload.approved_steps)
         plan = result["plan"]
-        run = services.data.insert_owned(
+        run = data.insert_owned(
             "task_runs", user_id,
             {
                 "objective": result["objective"],
@@ -329,7 +358,7 @@ async def execute_agent_plan(
         plan_steps = {step["step_id"]: step for step in plan["steps"]}
         for step_key, state in result["steps"].items():
             definition = plan_steps[step_key]
-            row = services.data.insert_owned(
+            row = data.insert_owned(
                 "task_steps", user_id,
                 {
                     "run_id": run["id"],
@@ -344,7 +373,7 @@ async def execute_agent_plan(
                 },
             )
             persisted_steps.append(row["id"])
-        services.data.insert_owned(
+        data.insert_owned(
             "activity_events", user_id,
             {
                 "run_id": run["id"],
@@ -368,18 +397,101 @@ async def execute_agent_plan(
         raise HTTPException(status_code=502, detail="Agent execution or cloud persistence failed") from exc
 
 
+@app.post("/api/agents/runs")
+async def start_durable_agent_run(
+    payload: AgentPlanExecuteRequest,
+    authorization: str = Header(default=""),
+) -> Dict[str, Any]:
+    """Start a durable background DAG run with live progress, cancellation, and checkpoint recovery."""
+    data, user = _authenticated_cloud_data(authorization)
+    runner = _get_durable_runner(data)
+    try:
+        snapshot = await runner.start_run(user["id"], payload.plan, approved_steps=payload.approved_steps)
+        return {**snapshot, "persistence": "supabase"}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.get("/api/agents/runs")
 def list_agent_runs(
     authorization: str = Header(default=""),
     limit: int = Query(default=25, ge=1, le=100),
 ) -> Dict[str, Any]:
     """Return only the authenticated user's persisted agent run history."""
-    services, user = _authenticated_cloud_services(authorization)
+    data, user = _authenticated_cloud_data(authorization)
+    runner = _get_durable_runner(data)
     try:
-        runs = services.data.list_owned("task_runs", user["id"], limit)
+        runs = runner.store.list_runs(user["id"], limit)
         return {"runs": runs, "count": len(runs), "persistence": "supabase"}
     except Exception as exc:
         raise HTTPException(status_code=502, detail="Could not load cloud task history") from exc
+
+
+@app.get("/api/agents/runs/{run_id}")
+def get_durable_agent_run(
+    run_id: str,
+    authorization: str = Header(default=""),
+) -> Dict[str, Any]:
+    """Inspect live progress, steps, and activity events for one durable run."""
+    data, user = _authenticated_cloud_data(authorization)
+    runner = _get_durable_runner(data)
+    try:
+        return {**runner.get_run_snapshot(user["id"], run_id), "persistence": "supabase"}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.get("/api/agents/runs/{run_id}/stream")
+async def stream_durable_agent_run(
+    run_id: str,
+    authorization: str = Header(default=""),
+):
+    """Stream live SSE progress events for a durable task run."""
+    data, user = _authenticated_cloud_data(authorization)
+    runner = _get_durable_runner(data)
+    try:
+        runner.get_run_snapshot(user["id"], run_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+    async def event_generator():
+        async for event in runner.stream_events(user["id"], run_id):
+            yield f"event: {event.get('event_type', 'update')}\ndata: {json.dumps(event)}\n\n"
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+
+@app.post("/api/agents/runs/{run_id}/cancel")
+async def cancel_durable_agent_run(
+    run_id: str,
+    authorization: str = Header(default=""),
+) -> Dict[str, Any]:
+    """Cancel a running or queued durable task run cleanly."""
+    data, user = _authenticated_cloud_data(authorization)
+    runner = _get_durable_runner(data)
+    try:
+        snapshot = await runner.cancel_run(user["id"], run_id)
+        return {**snapshot, "persistence": "supabase"}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/agents/runs/{run_id}/recover")
+async def recover_durable_agent_run(
+    run_id: str,
+    payload: AgentRunRecoverRequest = AgentRunRecoverRequest(),
+    authorization: str = Header(default=""),
+) -> Dict[str, Any]:
+    """Recover a failed, cancelled, or approval-paused run from its last succeeded checkpoint."""
+    data, user = _authenticated_cloud_data(authorization)
+    runner = _get_durable_runner(data)
+    try:
+        snapshot = await runner.recover_run(user["id"], run_id, approved_steps=payload.approved_steps)
+        return {**snapshot, "persistence": "supabase"}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
 
 
 # ---------- Neural Self-Evolution & Auto-Heal Endpoints ----------
@@ -435,7 +547,7 @@ def _cloud_runtime():
     return _cloud_services
 
 
-def _cloud_user(authorization: str | None) -> Dict[str, Any]:
+def _cloud_user(authorization: Optional[str]) -> Dict[str, Any]:
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(status_code=401, detail="Supabase sign-in is required")
     token = authorization.split(" ", 1)[1].strip()
@@ -488,7 +600,7 @@ def cloud_storage_status() -> Dict[str, Any]:
 
 
 @app.get("/api/cloud/files")
-def cloud_list_files(authorization: str | None = Header(default=None)) -> Dict[str, Any]:
+def cloud_list_files(authorization: Optional[str] = Header(default=None)) -> Dict[str, Any]:
     user = _cloud_user(authorization)
     return {"documents": _cloud_runtime().list_documents(user["id"])}
 
@@ -498,7 +610,7 @@ async def cloud_upload_file(
     file: UploadFile = File(...),
     doc_type: str = Form("context"),
     is_resume: bool = Form(False),
-    authorization: str | None = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:
     user = _cloud_user(authorization)
     services = _cloud_runtime()
@@ -530,7 +642,7 @@ async def cloud_upload_file(
 @app.get("/api/cloud/files/{document_id}/download")
 def cloud_download_file(
     document_id: str,
-    authorization: str | None = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:
     user = _cloud_user(authorization)
     services = _cloud_runtime()
@@ -546,13 +658,263 @@ def cloud_download_file(
 @app.delete("/api/cloud/files/{document_id}")
 def cloud_delete_file(
     document_id: str,
-    authorization: str | None = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:
     user = _cloud_user(authorization)
     deleted = _cloud_runtime().delete_document(user["id"], document_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Document not found")
     return {"deleted": True, "storage": "cloud"}
+
+
+# ---------- Cloud Persistence API (Profile, Chat, Memory, Jobs, Knowledge) ----------
+
+
+class CloudProfileUpdateRequest(BaseModel):
+    display_name: str = Field(default="", max_length=160)
+    profile_json: Dict[str, Any] = Field(default_factory=dict)
+
+
+class CloudConversationCreateRequest(BaseModel):
+    title: str = Field(default="New conversation", min_length=1, max_length=200)
+
+
+class CloudMessageCreateRequest(BaseModel):
+    role: str = Field(default="user", pattern="^(user|assistant|system|agent)$")
+    content: str = Field(..., min_length=1, max_length=20000)
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class CloudMemoryCreateRequest(BaseModel):
+    category: str = Field(default="general", min_length=1, max_length=60)
+    memory_key: str = Field(..., min_length=1, max_length=120)
+    memory_value: Any
+    source_ref: Optional[str] = None
+    confidence: Optional[float] = None
+
+
+class CloudJobCreateRequest(BaseModel):
+    title: str = Field(..., min_length=2, max_length=200)
+    company: str = Field(..., min_length=1, max_length=200)
+    location: str = Field(default="Any location", max_length=200)
+    source_url: Optional[str] = None
+    status: str = Field(default="saved", max_length=40)
+    match_score: Optional[int] = Field(default=None, ge=0, le=100)
+    eligibility: str = Field(default="review_required", max_length=40)
+    details: Dict[str, Any] = Field(default_factory=dict)
+
+
+class CloudJobUpdateRequest(BaseModel):
+    status: Optional[str] = Field(default=None, max_length=40)
+    match_score: Optional[int] = Field(default=None, ge=0, le=100)
+    eligibility: Optional[str] = Field(default=None, max_length=40)
+    details: Optional[Dict[str, Any]] = None
+
+
+class CloudKnowledgeCreateRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    source_type: str = Field(default="user", max_length=40)
+    source_ref: Optional[str] = None
+    content_text: str = Field(default="", max_length=80000)
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+@app.get("/api/cloud/profile")
+def cloud_get_profile(authorization: str = Header(default="")) -> Dict[str, Any]:
+    data, user = _authenticated_cloud_data(authorization)
+    profile = data.get_profile(user["id"])
+    return {"profile": profile, "user": user, "persistence": "supabase"}
+
+
+@app.put("/api/cloud/profile")
+def cloud_put_profile(
+    payload: CloudProfileUpdateRequest,
+    authorization: str = Header(default=""),
+) -> Dict[str, Any]:
+    data, user = _authenticated_cloud_data(authorization)
+    profile = data.upsert_profile(
+        user["id"],
+        {"display_name": payload.display_name, "profile_json": payload.profile_json},
+    )
+    return {"profile": profile, "persistence": "supabase"}
+
+
+@app.get("/api/cloud/conversations")
+def cloud_list_conversations(
+    authorization: str = Header(default=""),
+    limit: int = Query(default=50, ge=1, le=200),
+) -> Dict[str, Any]:
+    data, user = _authenticated_cloud_data(authorization)
+    return {"conversations": data.list_owned("conversations", user["id"], limit=limit), "persistence": "supabase"}
+
+
+@app.post("/api/cloud/conversations")
+def cloud_create_conversation(
+    payload: CloudConversationCreateRequest,
+    authorization: str = Header(default=""),
+) -> Dict[str, Any]:
+    data, user = _authenticated_cloud_data(authorization)
+    conv = data.insert_owned("conversations", user["id"], {"title": payload.title})
+    return {"conversation": conv, "persistence": "supabase"}
+
+
+@app.get("/api/cloud/conversations/{conversation_id}/messages")
+def cloud_list_messages(
+    conversation_id: str,
+    authorization: str = Header(default=""),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> Dict[str, Any]:
+    data, user = _authenticated_cloud_data(authorization)
+    conv = data.get_owned("conversations", user["id"], conversation_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    msgs = data.list_owned(
+        "messages", user["id"], limit=limit, order_by="created_at", desc=False, filters={"conversation_id": conversation_id}
+    )
+    return {"conversation": conv, "messages": msgs, "persistence": "supabase"}
+
+
+@app.post("/api/cloud/conversations/{conversation_id}/messages")
+def cloud_create_message(
+    conversation_id: str,
+    payload: CloudMessageCreateRequest,
+    authorization: str = Header(default=""),
+) -> Dict[str, Any]:
+    data, user = _authenticated_cloud_data(authorization)
+    conv = data.get_owned("conversations", user["id"], conversation_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    msg = data.insert_owned(
+        "messages",
+        user["id"],
+        {
+            "conversation_id": conversation_id,
+            "role": payload.role,
+            "content": payload.content,
+            "metadata": payload.metadata,
+        },
+    )
+    return {"message": msg, "persistence": "supabase"}
+
+
+@app.get("/api/cloud/memory")
+def cloud_list_memory(
+    authorization: str = Header(default=""),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> Dict[str, Any]:
+    data, user = _authenticated_cloud_data(authorization)
+    return {"memories": data.list_owned("memories", user["id"], limit=limit), "persistence": "supabase"}
+
+
+@app.post("/api/cloud/memory")
+def cloud_upsert_memory(
+    payload: CloudMemoryCreateRequest,
+    authorization: str = Header(default=""),
+) -> Dict[str, Any]:
+    data, user = _authenticated_cloud_data(authorization)
+    mem = data.upsert_memory(
+        user["id"],
+        category=payload.category,
+        memory_key=payload.memory_key,
+        memory_value=payload.memory_value,
+        source_ref=payload.source_ref,
+        confidence=payload.confidence,
+    )
+    return {"memory": mem, "persistence": "supabase"}
+
+
+@app.delete("/api/cloud/memory/{memory_id}")
+def cloud_delete_memory(
+    memory_id: str,
+    authorization: str = Header(default=""),
+) -> Dict[str, Any]:
+    data, user = _authenticated_cloud_data(authorization)
+    existing = data.get_owned("memories", user["id"], memory_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Memory item not found")
+    data.delete_owned("memories", user["id"], memory_id)
+    return {"deleted": True, "id": memory_id, "persistence": "supabase"}
+
+
+@app.get("/api/cloud/jobs")
+def cloud_list_jobs(
+    authorization: str = Header(default=""),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> Dict[str, Any]:
+    data, user = _authenticated_cloud_data(authorization)
+    return {"jobs": data.list_owned("job_applications", user["id"], limit=limit), "persistence": "supabase"}
+
+
+@app.post("/api/cloud/jobs")
+def cloud_create_job(
+    payload: CloudJobCreateRequest,
+    authorization: str = Header(default=""),
+) -> Dict[str, Any]:
+    data, user = _authenticated_cloud_data(authorization)
+    job = data.insert_owned("job_applications", user["id"], payload.model_dump())
+    return {"job": job, "persistence": "supabase"}
+
+
+@app.patch("/api/cloud/jobs/{job_id}")
+def cloud_update_job(
+    job_id: str,
+    payload: CloudJobUpdateRequest,
+    authorization: str = Header(default=""),
+) -> Dict[str, Any]:
+    data, user = _authenticated_cloud_data(authorization)
+    updates = {k: v for k, v in payload.model_dump().items() if v is not None}
+    if not updates:
+        raise HTTPException(status_code=400, detail="No fields provided to update")
+    try:
+        job = data.update_owned("job_applications", user["id"], job_id, updates)
+        return {"job": job, "persistence": "supabase"}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.delete("/api/cloud/jobs/{job_id}")
+def cloud_delete_job(
+    job_id: str,
+    authorization: str = Header(default=""),
+) -> Dict[str, Any]:
+    data, user = _authenticated_cloud_data(authorization)
+    existing = data.get_owned("job_applications", user["id"], job_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Job record not found")
+    data.delete_owned("job_applications", user["id"], job_id)
+    return {"deleted": True, "id": job_id, "persistence": "supabase"}
+
+
+@app.get("/api/cloud/knowledge")
+def cloud_list_knowledge(
+    authorization: str = Header(default=""),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> Dict[str, Any]:
+    data, user = _authenticated_cloud_data(authorization)
+    return {"knowledge": data.list_owned("knowledge_items", user["id"], limit=limit), "persistence": "supabase"}
+
+
+@app.post("/api/cloud/knowledge")
+def cloud_create_knowledge(
+    payload: CloudKnowledgeCreateRequest,
+    authorization: str = Header(default=""),
+) -> Dict[str, Any]:
+    data, user = _authenticated_cloud_data(authorization)
+    item = data.insert_owned("knowledge_items", user["id"], payload.model_dump())
+    return {"knowledge": item, "persistence": "supabase"}
+
+
+@app.delete("/api/cloud/knowledge/{item_id}")
+def cloud_delete_knowledge(
+    item_id: str,
+    authorization: str = Header(default=""),
+) -> Dict[str, Any]:
+    data, user = _authenticated_cloud_data(authorization)
+    existing = data.get_owned("knowledge_items", user["id"], item_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Knowledge item not found")
+    data.delete_owned("knowledge_items", user["id"], item_id)
+    return {"deleted": True, "id": item_id, "persistence": "supabase"}
 
 
 # ---------- File Upload & Pasted Context Endpoints ----------
@@ -1003,6 +1365,19 @@ class JobPlanPreviewRequest(BaseModel):
     include_hopin_market_intel: bool = False
 
 
+class JobPlanExecuteRequest(BaseModel):
+    target_role: str = Field(default="Any suitable role", min_length=2, max_length=160)
+    target_location: str = Field(default="Any location", min_length=2, max_length=160)
+    candidate_name: str = Field(default="Candidate", max_length=160)
+    candidate_email: str = Field(default="", max_length=200)
+    skills: List[str] = Field(default_factory=list)
+    resume_text: str = Field(default="", max_length=12000)
+    include_hopin_market_intel: bool = False
+    seed_jobs: List[Dict[str, Any]] = Field(default_factory=list)
+    offline_mode: bool = False
+    approved_steps: List[str] = Field(default_factory=list)
+
+
 @app.post("/api/jobs/plan-preview")
 def preview_job_agent_plan(payload: JobPlanPreviewRequest) -> Dict[str, Any]:
     """Return a validated dependency-aware job workflow; this endpoint does not execute it."""
@@ -1015,6 +1390,42 @@ def preview_job_agent_plan(payload: JobPlanPreviewRequest) -> Dict[str, Any]:
         return {"plan": plan_to_dict(plan), "execution_started": False}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/jobs/execute")
+async def execute_global_job_hunter(
+    payload: JobPlanExecuteRequest,
+    authorization: str = Header(default=""),
+) -> Dict[str, Any]:
+    """Launch a durable, executable global Job Hunter DAG run persisted to the user's cloud account."""
+    data, user = _authenticated_cloud_data(authorization)
+    runner = _get_durable_runner(data)
+    plan = build_job_search_plan(
+        target_role=payload.target_role,
+        target_location=payload.target_location,
+        include_hopin_market_intel=payload.include_hopin_market_intel,
+    )
+    plan_dict = plan_to_dict(plan)
+    for step in plan_dict["steps"]:
+        if step["step_id"] == "load_candidate":
+            step["inputs"] = {
+                "candidate_name": payload.candidate_name,
+                "candidate_email": payload.candidate_email,
+                "target_role": payload.target_role,
+                "target_location": payload.target_location,
+                "skills": payload.skills,
+                "resume_text": payload.resume_text,
+            }
+        elif step["step_id"] in {"discover_primary", "discover_hidden"}:
+            step["inputs"] = {
+                "target_role": payload.target_role,
+                "target_location": payload.target_location,
+                **({"seed_jobs": payload.seed_jobs} if payload.seed_jobs else {}),
+            }
+        elif step["step_id"] in {"market_research", "company_research"} and payload.offline_mode:
+            step["inputs"]["offline_mode"] = True
+    snapshot = await runner.start_run(user["id"], plan_dict, approved_steps=payload.approved_steps)
+    return {**snapshot, "execution_started": True, "persistence": "supabase"}
 
 
 @app.get("/api/integrations/hopin/market-report")
