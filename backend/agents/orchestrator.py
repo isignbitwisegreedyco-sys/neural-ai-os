@@ -147,7 +147,7 @@ def _query_neural_brain(
 ) -> Tuple[Dict[str, Any] | None, str]:
     with get_db() as conn:
         mode_row = conn.execute("SELECT value FROM settings WHERE key = 'llm_mode'").fetchone()
-        llm_mode = (mode_row["value"] if mode_row else "auto").strip().lower()
+        llm_mode = (mode_row["value"] if mode_row else "ollama").strip().lower()
 
     llm_res = None
     provider_label = ""
@@ -164,13 +164,10 @@ def _query_neural_brain(
         if llm_res:
             provider_label = "Local Ollama"
     else:
+        # "auto" stays local-only; the core product must not require a paid API.
         llm_res = generate_ollama_reply(user_message, skill_slug, thinking_mode, extra_context)
         if llm_res:
             provider_label = "Local Ollama"
-        else:
-            llm_res = generate_gemini_reply(user_message, skill_slug, thinking_mode, extra_context)
-            if llm_res:
-                provider_label = "Gemini API"
 
     return llm_res, provider_label
 
