@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
+import JobHunterWorkspace from "./JobHunterWorkspace";
 import {
+  AlertCircle,
   Bookmark,
   BookOpen,
   Bot,
@@ -63,7 +65,20 @@ export default function WorkspaceApp({
   user,
   onLogout,
   isCloudDemo,
+  isSupabaseConfigured = false,
+  apiError = "",
   onRefresh,
+  agentRuns = [],
+  activeRunSnapshot = null,
+  memories = [],
+  onRunGlobalJobHunter,
+  onCancelRun,
+  onRecoverRun,
+  onImportRun,
+  onBuildDraftPair,
+  onReadySendEmail,
+  onAddMemory,
+  onDeleteMemory,
   messages,
   skills = [],
   knowledge = [],
@@ -166,9 +181,8 @@ export default function WorkspaceApp({
   const [evolvePrompt, setEvolvePrompt] = useState("");
   const [evolving, setEvolving] = useState(false);
 
-  // Job Hunter sub-tab
-  const [jobSubTab, setJobSubTab] = useState("drop");
-  const [showAddJob, setShowAddJob] = useState(false);
+  // Job Hunter local state
+  const [memForm, setMemForm] = useState({ category: "career", key_name: "", value: "" });
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" });
@@ -290,6 +304,14 @@ export default function WorkspaceApp({
       </header>
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+        {apiError && (
+          <div className="mb-4 px-4 py-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-medium flex items-center justify-between gap-2 fade-up">
+            <span className="inline-flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 text-rose-600 shrink-0" />
+              {apiError}
+            </span>
+          </div>
+        )}
         {jobNotice && (
           <div className="mb-4 px-4 py-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium flex items-center justify-between fade-up">
             <span>{jobNotice}</span>
@@ -411,7 +433,9 @@ export default function WorkspaceApp({
               <div ref={chatScrollRef} className="flex-1 overflow-y-auto p-4 space-y-3.5 bg-[#f7f7f5]">
                 {messages.map((msg) => {
                   const isUser = msg.role === "user";
-                  const hasThought = !isUser && msg.thinking_trace;
+                  const thoughtText = msg.thinking_trace || msg.metadata?.thinking_trace || "";
+                  const hasThought = !isUser && Boolean(thoughtText);
+                  const providerLabel = msg.agent_name || msg.metadata?.provider || "Neural Assistant";
                   const isExpanded = !!expandedThoughts[msg.id];
                   return (
                     <div key={msg.id} className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
@@ -424,7 +448,7 @@ export default function WorkspaceApp({
                       >
                         {!isUser && (
                           <div className="flex items-center justify-between gap-2 mb-1.5 text-[10px] text-stone-400 font-semibold">
-                            <span>{msg.agent_name}</span>
+                            <span>{providerLabel}</span>
                             {msg.skill_used && (
                               <span className="px-2 py-0.5 rounded-full bg-stone-100 text-stone-600">
                                 {msg.skill_used}
@@ -447,7 +471,7 @@ export default function WorkspaceApp({
                             </button>
                             {isExpanded && (
                               <div className="px-2.5 pb-2 pt-1 text-[11px] text-stone-600 border-t border-stone-200/70">
-                                {msg.thinking_trace}
+                                {thoughtText}
                               </div>
                             )}
                           </div>
@@ -598,6 +622,69 @@ export default function WorkspaceApp({
                     <div className="text-xs font-extrabold mt-1 uppercase">{permissions.autonomy_mode}</div>
                   </div>
                 </div>
+              </div>
+
+              <div className="surface-card rounded-3xl p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-extrabold">Memory ({memories.length})</h3>
+                  <span className="text-[10px] font-semibold text-stone-400">
+                    {user?.authProvider === "supabase" ? "Supabase Cloud" : "Local SQLite"}
+                  </span>
+                </div>
+                <div className="space-y-1.5 max-h-40 overflow-y-auto text-xs">
+                  {memories.slice(0, 8).map((m) => (
+                    <div key={m.id} className="px-2.5 py-2 rounded-xl bg-stone-50 border border-stone-200/70 flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold truncate">{m.memory_key || m.key_name}</div>
+                        <div className="text-[11px] text-stone-600 truncate">
+                          {typeof (m.memory_value ?? m.value) === "string"
+                            ? m.memory_value ?? m.value
+                            : JSON.stringify(m.memory_value ?? m.value)}
+                        </div>
+                      </div>
+                      {onDeleteMemory && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteMemory(m.id)}
+                          className="text-stone-400 hover:text-rose-600 shrink-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                {onAddMemory && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!memForm.key_name.trim() || !memForm.value.trim()) return;
+                      await onAddMemory(memForm);
+                      setMemForm({ category: "career", key_name: "", value: "" });
+                    }}
+                    className="space-y-1.5 pt-1 text-xs"
+                  >
+                    <input
+                      type="text"
+                      value={memForm.key_name}
+                      onChange={(e) => setMemForm({ ...memForm, key_name: e.target.value })}
+                      placeholder="Memory key (e.g. Preferred Cities)"
+                      className="w-full px-2.5 py-1.5 rounded-xl bg-stone-50 border border-stone-200"
+                    />
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={memForm.value}
+                        onChange={(e) => setMemForm({ ...memForm, value: e.target.value })}
+                        placeholder="Value..."
+                        className="flex-1 px-2.5 py-1.5 rounded-xl bg-stone-50 border border-stone-200"
+                      />
+                      <button type="submit" className="px-3 py-1.5 rounded-xl bg-[#111111] text-white font-semibold">
+                        Save
+                      </button>
+                    </div>
+                  </form>
+                )}
               </div>
             </aside>
           </div>
@@ -1035,7 +1122,7 @@ export default function WorkspaceApp({
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </div>
-                        <p className="text-stone-600 line-clamp-3">{k.summary}</p>
+                        <p className="text-stone-600 line-clamp-3">{k.summary || k.content_text}</p>
                         {k.tags && <div className="text-[10px] text-stone-400">Tags: {k.tags}</div>}
                       </div>
                     ))}
@@ -1163,7 +1250,7 @@ export default function WorkspaceApp({
                 <textarea
                   rows={3}
                   value={evolvePrompt}
-                  onChange={(e) => setEvolvePrompt(evolvePrompt)}
+                  onChange={(e) => setEvolvePrompt(e.target.value)}
                   placeholder="e.g. Add an endpoint to summarize daily tasks..."
                   className="w-full px-3 py-2 rounded-xl bg-stone-50 border border-stone-200 text-xs"
                 />
@@ -1200,362 +1287,37 @@ export default function WorkspaceApp({
           </div>
         )}
 
-        {/* TAB 5: JOB HUNTER (PRESERVED GLOBAL CAREER WORKSPACE) */}
+        {/* TAB 5: JOB HUNTER & AUTOMATED REFERRALS (HOPIN-INSPIRED INDIA + GLOBAL) */}
         {tab === "jobs" && (
-          <div className="space-y-5 fade-up">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex gap-1 bg-stone-100 p-1 rounded-full text-xs font-semibold">
-                {[
-                  { id: "drop", label: `Today's Drop (${activeJobs.length})` },
-                  { id: "radar", label: "Hidden Radar" },
-                  { id: "tracker", label: `Applications (${trackedJobs.length})` },
-                  { id: "profile", label: "Profile & CV" },
-                ].map((st) => (
-                  <button
-                    key={st.id}
-                    onClick={() => setJobSubTab(st.id)}
-                    className={`px-3.5 py-1.5 rounded-full transition ${
-                      jobSubTab === st.id ? "bg-white text-[#111111] shadow-xs" : "text-stone-500"
-                    }`}
-                  >
-                    {st.label}
-                  </button>
-                ))}
-              </div>
-              {jobSubTab === "drop" && (
-                <button
-                  onClick={() => setShowAddJob(!showAddJob)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#111111] text-white text-xs font-semibold"
-                >
-                  <Plus className="h-3.5 w-3.5" /> Add role
-                </button>
-              )}
-            </div>
-
-            {jobSubTab === "drop" && (
-              <div className="space-y-4">
-                {showAddJob && (
-                  <form
-                    onSubmit={(e) => {
-                      handleAddJob(e);
-                      setShowAddJob(false);
-                    }}
-                    className="surface-card rounded-2xl p-4 space-y-3"
-                  >
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                      <input
-                        type="text"
-                        required
-                        value={jobForm.title}
-                        onChange={(e) => setJobForm({ ...jobForm, title: e.target.value })}
-                        placeholder="Role title"
-                        className="px-3 py-2 rounded-xl bg-stone-50 border border-stone-200"
-                      />
-                      <input
-                        type="text"
-                        required
-                        value={jobForm.company}
-                        onChange={(e) => setJobForm({ ...jobForm, company: e.target.value })}
-                        placeholder="Company name"
-                        className="px-3 py-2 rounded-xl bg-stone-50 border border-stone-200"
-                      />
-                      <input
-                        type="text"
-                        value={jobForm.location}
-                        onChange={(e) => setJobForm({ ...jobForm, location: e.target.value })}
-                        placeholder="Location"
-                        className="px-3 py-2 rounded-xl bg-stone-50 border border-stone-200"
-                      />
-                      <select
-                        value={jobForm.source}
-                        onChange={(e) => setJobForm({ ...jobForm, source: e.target.value })}
-                        className="px-3 py-2 rounded-xl bg-stone-50 border border-stone-200"
-                      >
-                        <option>LinkedIn Post (Hidden)</option>
-                        <option>X / Twitter Post (Hidden)</option>
-                        <option>Direct Company Careers</option>
-                      </select>
-                    </div>
-                    <button type="submit" className="px-4 py-2 rounded-xl bg-[#111111] text-white text-xs font-semibold">
-                      Score &amp; add
-                    </button>
-                  </form>
-                )}
-
-                {applyDraft && (
-                  <div className="surface-card rounded-2xl p-5 space-y-3">
-                    <div className="flex items-start justify-between">
-                      <h3 className="text-sm font-bold">
-                        {applyDraft.role_title} at {applyDraft.company}
-                      </h3>
-                      <button onClick={() => setApplyDraft(null)}>
-                        <X className="h-4 w-4 text-stone-400" />
-                      </button>
-                    </div>
-                    <textarea
-                      rows={5}
-                      value={applyDraft.body}
-                      onChange={(e) => setApplyDraft({ ...applyDraft, body: e.target.value })}
-                      className="w-full p-3 rounded-xl bg-stone-50 border border-stone-200 text-xs font-mono"
-                    />
-                    <div className="flex flex-wrap gap-2 text-xs">
-                      <button
-                        onClick={() => openMailtoDraft(applyDraft.recipient_email, applyDraft.subject, applyDraft.body)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-stone-100 font-semibold"
-                      >
-                        <Mail className="h-3.5 w-3.5" /> Open Gmail
-                      </button>
-                      <button
-                        onClick={() => handleApplyWithMe(applyDraft.job_id, true)}
-                        className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-[#111111] text-white font-semibold"
-                      >
-                        <Check className="h-3.5 w-3.5" /> Mark applied
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {refTargetJob && (
-                  <form onSubmit={handleCreateReferralDraft} className="surface-card rounded-2xl p-5 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-sm font-bold">Warm referral · {refTargetJob.company}</h3>
-                      <button type="button" onClick={() => setRefTargetJob(null)}>
-                        <X className="h-4 w-4 text-stone-400" />
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                      <input
-                        type="text"
-                        required
-                        value={refForm.referrer_name}
-                        onChange={(e) => setRefForm({ ...refForm, referrer_name: e.target.value })}
-                        placeholder="Referrer name"
-                        className="px-3 py-2 rounded-xl bg-stone-50 border border-stone-200"
-                      />
-                      <input
-                        type="email"
-                        value={refForm.referrer_email}
-                        onChange={(e) => setRefForm({ ...refForm, referrer_email: e.target.value })}
-                        placeholder="Email (optional)"
-                        className="px-3 py-2 rounded-xl bg-stone-50 border border-stone-200"
-                      />
-                      <input
-                        type="text"
-                        value={refForm.post_context}
-                        onChange={(e) => setRefForm({ ...refForm, post_context: e.target.value })}
-                        placeholder="Post context"
-                        className="px-3 py-2 rounded-xl bg-stone-50 border border-stone-200"
-                      />
-                    </div>
-                    <button type="submit" className="px-4 py-2 rounded-xl bg-[#111111] text-white text-xs font-semibold">
-                      Write referral note
-                    </button>
-                  </form>
-                )}
-
-                {activeReferralDraft && (
-                  <div className="surface-card rounded-2xl p-5 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-sm font-bold">Referral → {activeReferralDraft.referrer_name}</h3>
-                      <button onClick={() => setActiveReferralDraft(null)}>
-                        <X className="h-4 w-4 text-stone-400" />
-                      </button>
-                    </div>
-                    <pre className="p-3 rounded-xl bg-stone-50 border border-stone-200 text-xs whitespace-pre-wrap font-mono">
-                      {activeReferralDraft.body}
-                    </pre>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {activeJobs.map((job) => (
-                    <article key={job.id} className="surface-card rounded-2xl p-5 space-y-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="text-xs font-bold text-stone-500">{job.company}</div>
-                          <h3 className="text-sm font-bold">{job.title}</h3>
-                          <div className="text-xs text-stone-500 flex items-center gap-1 mt-0.5">
-                            <MapPin className="h-3.5 w-3.5" /> {job.location}
-                          </div>
-                        </div>
-                        <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          {job.match_score || 90}%
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-2 pt-1">
-                        <div className="flex gap-2">
-                          <button
-                            onClick={() => handleApplyWithMe(job.id, false)}
-                            className="px-3.5 py-1.5 rounded-xl bg-[#111111] text-white text-xs font-semibold"
-                          >
-                            Auto apply
-                          </button>
-                          <button
-                            onClick={() => setRefTargetJob(job)}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-stone-100 text-xs font-semibold"
-                          >
-                            <UserPlus className="h-3.5 w-3.5" /> Referral
-                          </button>
-                        </div>
-                        <button
-                          onClick={() => handleJobStatus(job.id, job.status === "saved" ? "discovered" : "saved")}
-                          className={`p-2 rounded-xl border text-xs ${
-                            job.status === "saved" ? "bg-stone-900 text-white" : "border-stone-200 text-stone-500"
-                          }`}
-                        >
-                          <Bookmark className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </article>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {jobSubTab === "radar" && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {(hiddenRadar.presets || []).map((p) => (
-                  <div key={p.id} className="surface-card rounded-2xl p-5 flex flex-col justify-between gap-3">
-                    <div className="space-y-1.5">
-                      <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        {p.badge}
-                      </span>
-                      <h3 className="text-sm font-bold">{p.label}</h3>
-                      <p className="text-xs text-stone-600">{p.why}</p>
-                    </div>
-                    <button
-                      onClick={() => openRadarQuery(p.query)}
-                      className="inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-[#111111] text-white text-xs font-semibold"
-                    >
-                      Search past 7 days <ExternalLink className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {jobSubTab === "tracker" && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <div className="surface-card rounded-3xl p-5 space-y-3">
-                  <h2 className="text-base font-extrabold">Applications ({trackedJobs.length})</h2>
-                  {trackedJobs.map((j) => (
-                    <div key={j.id} className="p-3 rounded-2xl bg-stone-50 border border-stone-200 flex items-center justify-between text-xs">
-                      <div>
-                        <div className="font-bold">{j.title}</div>
-                        <div className="text-stone-500">{j.company}</div>
-                      </div>
-                      <select
-                        value={j.status}
-                        onChange={(e) => handleJobStatus(j.id, e.target.value)}
-                        className="px-2.5 py-1 rounded-xl bg-white border border-stone-200 font-semibold"
-                      >
-                        <option value="saved">Saved</option>
-                        <option value="applied">Applied</option>
-                        <option value="interview">Interview</option>
-                        <option value="rejected">Rejected</option>
-                      </select>
-                    </div>
-                  ))}
-                </div>
-                <div className="surface-card rounded-3xl p-5 space-y-3">
-                  <h2 className="text-base font-extrabold">Warm Referrals ({referrals.length})</h2>
-                  {referrals.map((r) => (
-                    <div key={r.id} className="p-3 rounded-2xl bg-stone-50 border border-stone-200 flex items-center justify-between text-xs">
-                      <div>
-                        <div className="font-bold">{r.referrer_name} · {r.company}</div>
-                        <div className="text-stone-500">{r.role_title}</div>
-                      </div>
-                      <select
-                        value={r.status}
-                        onChange={(e) => handleReferralStatus(r.id, e.target.value)}
-                        className="px-2.5 py-1 rounded-xl bg-white border border-stone-200 font-semibold"
-                      >
-                        <option value="drafted">Drafted</option>
-                        <option value="sent">Sent</option>
-                        <option value="replied">Replied</option>
-                        <option value="referred">Referred</option>
-                      </select>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {jobSubTab === "profile" && (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                <form onSubmit={handleSaveProfile} className="lg:col-span-7 surface-card rounded-3xl p-6 space-y-4">
-                  <h2 className="text-base font-extrabold">Global Candidate Profile</h2>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                    <input
-                      type="text"
-                      value={profileForm.candidate_name}
-                      onChange={(e) => setProfileForm({ ...profileForm, candidate_name: e.target.value })}
-                      placeholder="Full name"
-                      className="px-3 py-2 rounded-xl bg-stone-50 border border-stone-200"
-                    />
-                    <input
-                      type="email"
-                      value={profileForm.candidate_email}
-                      onChange={(e) => setProfileForm({ ...profileForm, candidate_email: e.target.value })}
-                      placeholder="Email"
-                      className="px-3 py-2 rounded-xl bg-stone-50 border border-stone-200"
-                    />
-                    <input
-                      type="text"
-                      value={profileForm.target_role}
-                      onChange={(e) => setProfileForm({ ...profileForm, target_role: e.target.value })}
-                      placeholder="Target role"
-                      className="px-3 py-2 rounded-xl bg-stone-50 border border-stone-200"
-                    />
-                    <input
-                      type="text"
-                      value={profileForm.target_location}
-                      onChange={(e) => setProfileForm({ ...profileForm, target_location: e.target.value })}
-                      placeholder="Target location"
-                      className="px-3 py-2 rounded-xl bg-stone-50 border border-stone-200"
-                    />
-                  </div>
-                  <button type="submit" className="px-5 py-2 rounded-full bg-[#111111] text-white text-xs font-semibold">
-                    Save profile
-                  </button>
-                </form>
-
-                <div className="lg:col-span-5 surface-card rounded-3xl p-6 space-y-3">
-                  <h3 className="text-sm font-extrabold">Resume &amp; Files ({documents.length})</h3>
-                  {fileNotice && (
-                    <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs">
-                      {fileNotice}
-                    </div>
-                  )}
-                  <label className="flex flex-col items-center justify-center p-5 border-2 border-dashed border-stone-200 rounded-2xl cursor-pointer bg-stone-50">
-                    <Upload className="h-5 w-5 text-stone-600 mb-1" />
-                    <span className="text-xs font-semibold">Upload resume (PDF or DOCX)</span>
-                    <input
-                      type="file"
-                      className="hidden"
-                      accept=".pdf,.docx,.txt,.md"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) handleFileUpload(f, true, "files");
-                        e.target.value = "";
-                      }}
-                    />
-                  </label>
-                  {documents.map((d) => (
-                    <div key={d.id} className="px-3 py-2 rounded-xl bg-stone-50 border border-stone-200 flex items-center justify-between text-xs">
-                      <span className="inline-flex items-center gap-2 truncate">
-                        <FileText className="h-3.5 w-3.5 text-stone-500" />
-                        <span className="truncate font-medium">{d.filename}</span>
-                      </span>
-                      <button onClick={() => handleDeleteDoc(d.id)} className="text-stone-400 hover:text-rose-600">
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
+          <JobHunterWorkspace
+            user={user}
+            jobData={jobData}
+            hiddenRadar={hiddenRadar}
+            referrals={referrals}
+            documents={documents}
+            profileForm={profileForm}
+            setProfileForm={setProfileForm}
+            handleSaveProfile={handleSaveProfile}
+            jobForm={jobForm}
+            setJobForm={setJobForm}
+            handleAddJob={handleAddJob}
+            handleJobStatus={handleJobStatus}
+            handleReferralStatus={handleReferralStatus}
+            openMailtoDraft={openMailtoDraft}
+            openRadarQuery={openRadarQuery}
+            jobNotice={jobNotice}
+            fileNotice={fileNotice}
+            handleFileUpload={handleFileUpload}
+            handleDeleteDoc={handleDeleteDoc}
+            agentRuns={agentRuns}
+            activeRunSnapshot={activeRunSnapshot}
+            onRunGlobalJobHunter={onRunGlobalJobHunter}
+            onCancelRun={onCancelRun}
+            onRecoverRun={onRecoverRun}
+            onImportRun={onImportRun}
+            onBuildDraftPair={onBuildDraftPair}
+            onReadySendEmail={onReadySendEmail}
+          />
         )}
       </main>
     </div>

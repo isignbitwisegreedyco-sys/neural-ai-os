@@ -14,6 +14,20 @@ from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Set
 
 from agents.browser_agent import browse_webpage, web_search
 from agents.code_studio import list_workspace_files, run_python_sandbox
+from agents.discovery_sources import (
+    discover_company_portals,
+    discover_employee_posts,
+    find_company_referrers,
+)
+from agents.resume_matcher import (
+    build_tailored_application_email,
+    build_tailored_referral_message,
+    extract_public_emails,
+    is_scam_or_spam,
+    parse_resume_evidence,
+    sanitize_http_url,
+    score_opportunity,
+)
 from agents.self_evolve import run_diagnostics
 from agents.task_planner import (
     PlanStep,
@@ -61,29 +75,27 @@ async def _research_search(inputs: Dict[str, Any], _: Dict[str, Any]) -> Dict[st
 async def _jobs_hidden_discover(inputs: Dict[str, Any], deps: Dict[str, Any]) -> Dict[str, Any]:
     candidate = deps.get("load_candidate") or {}
     role = str(inputs.get("target_role") or candidate.get("target_role") or "Software Engineer").strip()
-    location = str(inputs.get("target_location") or candidate.get("target_location") or "Worldwide / Remote").strip()
-    loc_clause = "" if location.lower() in {"any", "any location", "worldwide", "worldwide / remote"} else f' "{location}"'
-    query = f'(site:linkedin.com/posts OR site:x.com) "hiring" "{role}"{loc_clause}'
+    location = str(inputs.get("target_location") or candidate.get("target_location") or "India / Remote").strip()
+    india_priority = bool(inputs.get("india_priority", candidate.get("india_priority", False)))
+    followed = list(inputs.get("followed_companies") or candidate.get("followed_companies") or [])
     if inputs.get("seed_jobs"):
         raw_jobs = list(inputs["seed_jobs"])
-        return {"query": query, "opportunities": raw_jobs, "count": len(raw_jobs), "source": "seed_input"}
-    try:
-        res = await asyncio.to_thread(web_search, query, int(inputs.get("max_results", 6)))
-        opportunities = [
-            {
-                "title": r.get("title", role)[:160],
-                "company": _extract_company_hint(r.get("title", ""), r.get("url", "")),
-                "location": location,
-                "source": "Hidden Social Post",
-                "source_url": r.get("url", ""),
-                "snippet": r.get("snippet", ""),
-            }
-            for r in res.get("results", [])
-        ]
-    except Exception as exc:
-        opportunities = []
-        return {"query": query, "opportunities": [], "count": 0, "warning": str(exc)}
-    return {"query": query, "opportunities": opportunities, "count": len(opportunities)}
+        return {"query": f"{role} {location}", "opportunities": raw_jobs, "count": len(raw_jobs), "source": "seed_input"}
+    result = await asyncio.to_thread(
+        discover_employee_posts,
+        role,
+        location,
+        india_priority,
+        followed,
+        int(inputs.get("max_results", 8)),
+        web_search,
+    )
+    return {
+        "query": " | ".join(result.get("queries") or []),
+        "opportunities": result.get("opportunities", []),
+        "count": result.get("count", 0),
+        **({"warning": "; ".join(result["warnings"])} if result.get("warnings") else {}),
+    }
 
 
 async def _market_research(inputs: Dict[str, Any], deps: Dict[str, Any]) -> Dict[str, Any]:
@@ -256,14 +268,29 @@ async def _candidate_load(inputs: Dict[str, Any], _: Dict[str, Any]) -> Dict[str
         skills = [s.strip() for s in re.split(r"[,;\n]+", raw_skills) if s.strip()]
     else:
         skills = [str(s).strip() for s in raw_skills if str(s).strip()]
+
+    raw_followed = inputs.get("followed_companies") or []
+    if isinstance(raw_followed, str):
+        followed = [c.strip() for c in re.split(r"[,;\n]+", raw_followed) if c.strip()]
+    else:
+        followed = [str(c).strip() for c in raw_followed if str(c).strip()]
+
+    resume_text = str(inputs.get("resume_text") or "")[:12000]
+    college = str(inputs.get("college") or "").strip()
+    evidence = parse_resume_evidence(resume_text, skills=skills, college_hint=college)
     return {
         "candidate_name": str(inputs.get("candidate_name") or "Candidate").strip(),
         "candidate_email": str(inputs.get("candidate_email") or "").strip(),
         "target_role": str(inputs.get("target_role") or "Any suitable role").strip(),
         "target_location": str(inputs.get("target_location") or "Any location").strip(),
         "work_authorization": str(inputs.get("work_authorization") or "Global / Remote / Visa flexible").strip(),
-        "skills": skills,
-        "resume_text": str(inputs.get("resume_text") or "")[:12000],
+        "availability": str(inputs.get("availability") or "Immediate").strip(),
+        "india_priority": bool(inputs.get("india_priority", False)),
+        "followed_companies": followed,
+        "college": evidence.get("college") or college,
+        "skills": evidence.get("skills") or skills,
+        "resume_text": resume_text,
+        "evidence": evidence,
     }
 
 
@@ -271,28 +298,27 @@ async def _jobs_discover(inputs: Dict[str, Any], deps: Dict[str, Any]) -> Dict[s
     candidate = deps.get("load_candidate") or {}
     role = str(inputs.get("target_role") or candidate.get("target_role") or "Software Engineer").strip()
     location = str(inputs.get("target_location") or candidate.get("target_location") or "Worldwide / Remote").strip()
+    india_priority = bool(inputs.get("india_priority", candidate.get("india_priority", False)))
+    followed = list(inputs.get("followed_companies") or candidate.get("followed_companies") or [])
     if inputs.get("seed_jobs"):
         jobs = list(inputs["seed_jobs"])
         return {"query": f"{role} {location}", "opportunities": jobs, "count": len(jobs), "source": "seed_input"}
 
-    loc_part = "remote" if location.lower() in {"any", "any location", "worldwide", "worldwide / remote"} else location
-    query = f'(site:boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.ashbyhq.com) "{role}" "{loc_part}"'
-    try:
-        res = await asyncio.to_thread(web_search, query, int(inputs.get("max_results", 8)))
-        opportunities = [
-            {
-                "title": r.get("title", role)[:160],
-                "company": _extract_company_hint(r.get("title", ""), r.get("url", "")),
-                "location": location,
-                "source": "Direct ATS Careers",
-                "source_url": r.get("url", ""),
-                "snippet": r.get("snippet", ""),
-            }
-            for r in res.get("results", [])
-        ]
-    except Exception as exc:
-        return {"query": query, "opportunities": [], "count": 0, "warning": str(exc)}
-    return {"query": query, "opportunities": opportunities, "count": len(opportunities)}
+    result = await asyncio.to_thread(
+        discover_company_portals,
+        role,
+        location,
+        india_priority,
+        followed,
+        int(inputs.get("max_results", 8)),
+        web_search,
+    )
+    return {
+        "query": " | ".join(result.get("queries") or []),
+        "opportunities": result.get("opportunities", []),
+        "count": result.get("count", 0),
+        **({"warning": "; ".join(result["warnings"])} if result.get("warnings") else {}),
+    }
 
 
 async def _jobs_normalize_dedupe(inputs: Dict[str, Any], deps: Dict[str, Any]) -> Dict[str, Any]:
@@ -303,69 +329,58 @@ async def _jobs_normalize_dedupe(inputs: Dict[str, Any], deps: Dict[str, Any]) -
 
     seen: Set[str] = set()
     normalized: List[Dict[str, Any]] = []
+    filtered_scam_count = 0
     for raw in combined:
         if not isinstance(raw, dict):
             continue
         title = str(raw.get("title") or "").strip()
         company = str(raw.get("company") or "Unknown Company").strip()
-        url = str(raw.get("source_url") or raw.get("url") or "").strip()
-        if not title:
+        url = sanitize_http_url(str(raw.get("source_url") or raw.get("url") or ""))
+        snippet = str(raw.get("snippet") or "").strip()
+        flagged, _ = is_scam_or_spam(title, company, snippet, url)
+        if flagged:
+            filtered_scam_count += 1
             continue
         dedupe_key = url.lower() if url else f"{title.lower()}::{company.lower()}"
         if dedupe_key in seen:
             continue
         seen.add(dedupe_key)
+        emails = extract_public_emails(f"{raw.get('contact_email', '')} {snippet}")
         normalized.append({
             "title": title,
             "company": company,
             "location": str(raw.get("location") or "Any location").strip(),
             "source": str(raw.get("source") or "Public Web").strip(),
             "source_url": url,
-            "snippet": str(raw.get("snippet") or "").strip(),
+            "snippet": snippet,
+            "contact_email": emails[0] if emails else "",
         })
-    return {"opportunities": normalized, "total_input": len(combined), "deduped_count": len(normalized)}
+    return {
+        "opportunities": normalized,
+        "total_input": len(combined),
+        "deduped_count": len(normalized),
+        "filtered_scam_count": filtered_scam_count,
+    }
 
 
 async def _jobs_score_fit(inputs: Dict[str, Any], deps: Dict[str, Any]) -> Dict[str, Any]:
-    candidate = deps.get("load_candidate") or {}
+    candidate = dict(deps.get("load_candidate") or {})
+    if inputs.get("target_role"):
+        candidate["target_role"] = inputs["target_role"]
+    if inputs.get("target_location"):
+        candidate["target_location"] = inputs["target_location"]
     opportunities = (deps.get("normalize_dedupe") or {}).get("opportunities") or inputs.get("opportunities") or []
-    target_role = str(inputs.get("target_role") or candidate.get("target_role") or "").lower()
-    target_location = str(inputs.get("target_location") or candidate.get("target_location") or "any location").lower()
-    skills = [s.lower() for s in (candidate.get("skills") or [])]
-    resume_lower = str(candidate.get("resume_text") or "").lower()
+    evidence = candidate.get("evidence") or parse_resume_evidence(
+        str(candidate.get("resume_text") or ""),
+        skills=candidate.get("skills") or (),
+        college_hint=str(candidate.get("college") or ""),
+    )
+    india_priority = bool(inputs.get("india_priority", candidate.get("india_priority", False)))
 
-    role_tokens = [t for t in re.findall(r"[a-z0-9+#]+", target_role) if len(t) > 2 and t not in {"any", "role", "suitable"}]
-    scored: List[Dict[str, Any]] = []
-    for job in opportunities:
-        blob = f"{job.get('title', '')} {job.get('company', '')} {job.get('location', '')} {job.get('snippet', '')}".lower()
-        score = 55
-        reasons: List[str] = []
-
-        role_hits = [t for t in role_tokens if t in blob]
-        if role_tokens:
-            score += min(25, int(25 * len(role_hits) / len(role_tokens)))
-            if role_hits:
-                reasons.append(f"Role match: {', '.join(role_hits[:4])}")
-
-        skill_hits = [s for s in skills if s in blob or (resume_lower and s in resume_lower and s in blob)]
-        if skill_hits:
-            score += min(15, 5 * len(skill_hits))
-            reasons.append(f"Skills aligned: {', '.join(skill_hits[:4])}")
-
-        job_loc = str(job.get("location", "")).lower()
-        if any(k in target_location for k in ("any", "worldwide", "global")) or "remote" in job_loc or target_location in job_loc:
-            score += 5
-            reasons.append("Location / remote compatible")
-
-        score = min(99, max(40, score))
-        eligibility = "strong_fit" if score >= 80 else "review_required"
-        scored.append({
-            **job,
-            "match_score": score,
-            "eligibility": eligibility,
-            "reasons": reasons or ["Global opportunity matched by search criteria"],
-        })
-
+    scored = [
+        score_opportunity(job, candidate, evidence, india_priority=india_priority)
+        for job in opportunities
+    ]
     scored.sort(key=lambda x: x["match_score"], reverse=True)
     shortlist = [j for j in scored if j["match_score"] >= 65][:10]
     return {
@@ -378,28 +393,39 @@ async def _jobs_score_fit(inputs: Dict[str, Any], deps: Dict[str, Any]) -> Dict[
 async def _applications_prepare_drafts(inputs: Dict[str, Any], deps: Dict[str, Any]) -> Dict[str, Any]:
     candidate = deps.get("load_candidate") or {}
     shortlist = (deps.get("score_fit") or {}).get("shortlist") or inputs.get("shortlist") or []
-    name = candidate.get("candidate_name") or "Candidate"
-    skills_str = ", ".join(candidate.get("skills") or []) or "relevant domain experience"
+    referral_data = deps.get("referral_research") or {}
+    referrals_by_company = referral_data.get("by_company") or {}
+    evidence = candidate.get("evidence") or parse_resume_evidence(
+        str(candidate.get("resume_text") or ""),
+        skills=candidate.get("skills") or (),
+        college_hint=str(candidate.get("college") or ""),
+    )
+
     drafts: List[Dict[str, Any]] = []
-    for job in shortlist[:5]:
-        company = job.get("company", "Hiring Team")
-        title = job.get("title", "Open Role")
-        subject = f"Application: {title} — {name}"
-        body = (
-            f"Hi {company} team,\n\n"
-            f"I saw your opening for {title} ({job.get('location', 'Global')}) and wanted to reach out directly. "
-            f"My background covers {skills_str}, which aligns closely with what you're looking for.\n\n"
-            f"I've attached my resume for review and would love to connect briefly if this is a fit.\n\n"
-            f"Best regards,\n{name}"
-        )
+    for job in shortlist[:8]:
+        app_email = build_tailored_application_email(job, candidate, evidence)
+        company_key = str(job.get("company") or "").strip().lower()
+        company_leads = referrals_by_company.get(company_key) or []
+        referral_drafts = [
+            build_tailored_referral_message(job, lead, candidate, evidence)
+            for lead in company_leads[:3]
+        ]
         drafts.append({
-            "company": company,
-            "title": title,
-            "location": job.get("location", "Any location"),
-            "source_url": job.get("source_url", ""),
+            "company": app_email["company"],
+            "title": app_email["title"],
+            "location": app_email["location"],
+            "source": job.get("source", ""),
+            "source_url": app_email["portal_url"],
             "match_score": job.get("match_score", 0),
-            "subject": subject,
-            "body": body,
+            "eligibility": job.get("eligibility", "review_required"),
+            "matched_skills": app_email["matched_skills"],
+            "recipient_email": app_email["recipient_email"],
+            "channel": app_email["channel"],
+            "subject": app_email["subject"],
+            "body": app_email["body"],
+            "application_email": app_email,
+            "referral_leads": company_leads[:3],
+            "referral_drafts": referral_drafts,
             "requires_user_approval": True,
         })
     return {"draft_count": len(drafts), "drafts": drafts}
@@ -408,20 +434,53 @@ async def _applications_prepare_drafts(inputs: Dict[str, Any], deps: Dict[str, A
 async def _referrals_discover(inputs: Dict[str, Any], deps: Dict[str, Any]) -> Dict[str, Any]:
     briefs = (deps.get("company_research") or {}).get("briefs") or []
     candidate = deps.get("load_candidate") or {}
-    role = candidate.get("target_role") or "open role"
-    paths = [
-        {
-            "company": b.get("company", ""),
-            "search_query": f'site:linkedin.com/in "{b.get("company", "")}" ("Hiring Manager" OR "Recruiter" OR "Lead")',
-            "outreach_template": (
-                f"Hi there — I noticed {b.get('company', '')} is hiring for {role}. "
-                f"Would you be open to a quick chat or pointing me to the right person on the team?"
-            ),
+    role = str(candidate.get("target_role") or "open role").strip()
+    college = str(candidate.get("college") or "").strip()
+    seed_referrers = inputs.get("seed_referrers") or {}
+    evidence = candidate.get("evidence") or parse_resume_evidence(
+        str(candidate.get("resume_text") or ""),
+        skills=candidate.get("skills") or (),
+        college_hint=college,
+    )
+
+    paths: List[Dict[str, Any]] = []
+    by_company: Dict[str, List[Dict[str, Any]]] = {}
+    for b in briefs[:6]:
+        company = str(b.get("company") or "").strip()
+        if not company:
+            continue
+        seeded = seed_referrers.get(company) or seed_referrers.get(company.lower())
+        if seeded is not None:
+            leads = list(seeded)
+        elif inputs.get("offline_mode"):
+            leads = []
+        else:
+            leads = await asyncio.to_thread(find_company_referrers, company, role, college, 3, web_search)
+
+        by_company[company.lower()] = leads
+        top = leads[0] if leads else {
+            "name": f"{company} Team Lead",
+            "role": f"Employee at {company}",
+            "email": "",
+            "email_verified_publicly": False,
+            "outreach_channel": "linkedin_note",
+            "profile_or_post_url": "",
+            "reason": "Search team leads or alumni on LinkedIn",
         }
-        for b in briefs
-        if b.get("company")
-    ]
-    return {"referral_paths": paths, "count": len(paths)}
+        sample_draft = build_tailored_referral_message(
+            {"company": company, "title": role, "source_url": ""},
+            top,
+            candidate,
+            evidence,
+        )
+        paths.append({
+            "company": company,
+            "search_query": f'site:linkedin.com/in "{company}" ("Lead" OR "Engineer" OR "Manager") -recruiter -HR -intern',
+            "leads": leads,
+            "lead_count": len(leads),
+            "outreach_template": sample_draft["body"],
+        })
+    return {"referral_paths": paths, "by_company": by_company, "count": len(paths)}
 
 
 async def _approvals_request(inputs: Dict[str, Any], deps: Dict[str, Any]) -> Dict[str, Any]:

@@ -115,15 +115,32 @@ def build_job_search_plan(
     target_role: str = "Any suitable role",
     target_location: str = "Any location",
     include_hopin_market_intel: bool = False,
+    india_priority: bool = False,
+    followed_companies: Sequence[str] = (),
+    college: str = "",
 ) -> TaskPlan:
     """Build a safe research-first DAG; all outbound actions remain approval-gated."""
+    companies = [str(c).strip() for c in (followed_companies or ()) if str(c).strip()]
+    discovery_inputs = {
+        "target_role": target_role,
+        "target_location": target_location,
+        "india_priority": bool(india_priority),
+        "followed_companies": companies,
+    }
     steps = [
         PlanStep("load_candidate", "Load candidate profile and resume evidence",
-                 "memory_agent", "candidate.load", 1),
-        PlanStep("discover_primary", "Discover roles from approved job sources",
-                 "job_hunter", "jobs.discover", 1, ("load_candidate",)),
-        PlanStep("discover_hidden", "Find public hiring posts and hidden opportunities",
-                 "research_agent", "jobs.hidden_discover", 1, ("load_candidate",)),
+                 "memory_agent", "candidate.load", 1,
+                 inputs={
+                     "target_role": target_role,
+                     "target_location": target_location,
+                     "india_priority": bool(india_priority),
+                     "followed_companies": companies,
+                     "college": college.strip(),
+                 }),
+        PlanStep("discover_primary", "Discover roles from official company portals & job boards",
+                 "job_hunter", "jobs.discover", 1, ("load_candidate",), inputs=dict(discovery_inputs)),
+        PlanStep("discover_hidden", "Find public company employee & hiring-manager posts",
+                 "research_agent", "jobs.hidden_discover", 1, ("load_candidate",), inputs=dict(discovery_inputs)),
         PlanStep("market_research", "Research role demand and market skills",
                  "research_agent", "market.research", 1, ("load_candidate",)),
     ]
@@ -138,31 +155,38 @@ def build_job_search_plan(
         market_dependencies = ("market_research",)
 
     steps.extend([
-        PlanStep("normalize_dedupe", "Normalize, verify freshness, and deduplicate opportunities",
+        PlanStep("normalize_dedupe", "Normalize, filter scams, and deduplicate opportunities",
                  "job_hunter", "jobs.normalize_dedupe", 1,
                  ("discover_primary", "discover_hidden")),
         PlanStep("score_fit", "Score role fit and hard eligibility against resume evidence",
                  "job_hunter", "jobs.score_fit", 1,
                  ("load_candidate", "normalize_dedupe", *market_dependencies),
-                 {"target_role": target_role, "target_location": target_location, "geography_scope": "global", "location_is_user_configured": True}),
+                 {
+                     "target_role": target_role,
+                     "target_location": target_location,
+                     "geography_scope": "india_priority_global" if india_priority else "global",
+                     "india_priority": bool(india_priority),
+                     "location_is_user_configured": True,
+                 }),
         PlanStep("company_research", "Research shortlisted companies and role context",
                  "research_agent", "company.research", 1, ("score_fit",)),
-        PlanStep("referral_research", "Find evidence-backed referral paths",
-                 "referral_agent", "referrals.discover", 1, ("company_research",)),
-        PlanStep("prepare_drafts", "Prepare tailored resume and application drafts",
+        PlanStep("referral_research", "Find company referrers & draft tailored referral asks",
+                 "referral_agent", "referrals.discover", 1, ("company_research", "load_candidate")),
+        PlanStep("prepare_drafts", "Pre-write tailored apply + referral email pairs from resume",
                  "job_hunter", "applications.prepare_drafts", 1,
-                 ("score_fit", "company_research")),
-        PlanStep("approval_gate", "Present application and referral drafts for review",
+                 ("score_fit", "company_research", "referral_research")),
+        PlanStep("approval_gate", "Present application and referral drafts in Ready to send",
                  "permission_manager", "approvals.request", 3,
                  ("prepare_drafts", "referral_research")),
-        PlanStep("submit_approved", "Submit only explicitly approved applications",
+        PlanStep("submit_approved", "Dispatch only explicitly approved applications",
                  "browser_agent", "applications.submit_approved", 3,
                  ("approval_gate",), max_retries=0),
         PlanStep("verify_track", "Verify submission evidence and update application tracker",
                  "job_hunter", "applications.verify_track", 1, ("submit_approved",)),
     ])
+    scope_desc = f"India-priority & global ({target_location})" if india_priority else target_location
     plan = TaskPlan(
-        objective=f"Find and prepare suitable {target_role} opportunities across {target_location}",
+        objective=f"Find and prepare suitable {target_role} opportunities across {scope_desc}",
         steps=steps,
         max_concurrency=3,
     )

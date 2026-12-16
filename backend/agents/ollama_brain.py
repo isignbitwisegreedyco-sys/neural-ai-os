@@ -31,31 +31,39 @@ def list_local_models() -> List[str]:
     return []
 
 
-def _build_system_context(skill_slug: str = "", thinking_mode: str = "deep", extra_context: str = "") -> str:
-    """Assemble grounded context from SQLite Memory, Active Skills, Learned Knowledge & Uploaded Docs."""
-    with get_db() as conn:
-        memories = rows_to_dicts(
-            conn.execute("SELECT category, key_name, value FROM memory_entries ORDER BY category, id").fetchall()
-        )
-        docs = rows_to_dicts(
-            conn.execute(
-                "SELECT filename, is_resume, substr(extracted_text, 1, 3500) AS snippet "
-                "FROM documents ORDER BY is_resume DESC, id DESC LIMIT 3"
-            ).fetchall()
-        )
-        if skill_slug:
-            skills = rows_to_dicts(
-                conn.execute("SELECT slug, name, system_prompt FROM skills WHERE slug = ? OR is_active = 1", (skill_slug,)).fetchall()
+def _build_system_context(
+    skill_slug: str = "",
+    thinking_mode: str = "deep",
+    extra_context: str = "",
+    include_local_context: bool = True,
+) -> str:
+    """Assemble grounded context. Cloud requests pass include_local_context=False to prevent SQLite leaks."""
+    if include_local_context:
+        with get_db() as conn:
+            memories = rows_to_dicts(
+                conn.execute("SELECT category, key_name, value FROM memory_entries ORDER BY category, id").fetchall()
             )
-        else:
-            skills = rows_to_dicts(
-                conn.execute("SELECT slug, name, system_prompt FROM skills WHERE is_active = 1").fetchall()
+            docs = rows_to_dicts(
+                conn.execute(
+                    "SELECT filename, is_resume, substr(extracted_text, 1, 3500) AS snippet "
+                    "FROM documents ORDER BY is_resume DESC, id DESC LIMIT 3"
+                ).fetchall()
             )
-        knowledge = rows_to_dicts(
-            conn.execute(
-                "SELECT title, source_type, summary FROM knowledge_items ORDER BY id DESC LIMIT 5"
-            ).fetchall()
-        )
+            if skill_slug:
+                skills = rows_to_dicts(
+                    conn.execute("SELECT slug, name, system_prompt FROM skills WHERE slug = ? OR is_active = 1", (skill_slug,)).fetchall()
+                )
+            else:
+                skills = rows_to_dicts(
+                    conn.execute("SELECT slug, name, system_prompt FROM skills WHERE is_active = 1").fetchall()
+                )
+            knowledge = rows_to_dicts(
+                conn.execute(
+                    "SELECT title, source_type, summary FROM knowledge_items ORDER BY id DESC LIMIT 5"
+                ).fetchall()
+            )
+    else:
+        memories, docs, skills, knowledge = [], [], [], []
 
     mem_block = "\n".join(f"- [{m['category']}] {m['key_name']}: {m['value']}" for m in memories)
     skill_block = "\n".join(f"- **{s['name']}** (`{s['slug']}`): {s['system_prompt']}" for s in skills[:6])
@@ -97,20 +105,26 @@ def generate_ollama_reply(
     skill_slug: str = "",
     thinking_mode: str = "deep",
     extra_context: str = "",
+    include_local_context: bool = True,
 ) -> Optional[Dict[str, Any]]:
     """Query local Ollama /api/chat. Returns None if Ollama is not running."""
     models = list_local_models()
     if not models:
         return None
 
-    preferred = _get_configured_model()
+    preferred = _get_configured_model() if include_local_context else "llama3.2"
     selected_model = preferred if any(m.startswith(preferred) for m in models) else models[0]
 
     payload = {
         "model": selected_model,
         "stream": False,
         "messages": [
-            {"role": "system", "content": _build_system_context(skill_slug, thinking_mode, extra_context)},
+            {
+                "role": "system",
+                "content": _build_system_context(
+                    skill_slug, thinking_mode, extra_context, include_local_context=include_local_context
+                ),
+            },
             {"role": "user", "content": user_message},
         ],
     }

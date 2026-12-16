@@ -35,9 +35,13 @@ def generate_gemini_reply(
     skill_slug: str = "",
     thinking_mode: str = "deep",
     extra_context: str = "",
+    include_local_context: bool = True,
 ) -> Optional[Dict[str, Any]]:
     """Query Google Gemini generateContent API. Returns None if unconfigured or on error."""
-    cfg = _get_gemini_config()
+    if include_local_context:
+        cfg = _get_gemini_config()
+    else:
+        cfg = {"api_key": os.environ.get("GEMINI_API_KEY", "").strip(), "model": "gemini-2.5-flash"}
     api_key = cfg["api_key"]
     model = cfg["model"]
     if not api_key:
@@ -45,7 +49,15 @@ def generate_gemini_reply(
 
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
     payload = {
-        "system_instruction": {"parts": [{"text": _build_system_context(skill_slug, thinking_mode, extra_context)}]},
+        "system_instruction": {
+            "parts": [
+                {
+                    "text": _build_system_context(
+                        skill_slug, thinking_mode, extra_context, include_local_context=include_local_context
+                    )
+                }
+            ]
+        },
         "contents": [{"role": "user", "parts": [{"text": user_message}]}],
     }
 

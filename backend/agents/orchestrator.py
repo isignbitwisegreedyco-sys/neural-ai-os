@@ -144,28 +144,34 @@ def _query_neural_brain(
     skill_slug: str = "",
     thinking_mode: str = "deep",
     extra_context: str = "",
+    include_local_context: bool = True,
 ) -> Tuple[Dict[str, Any] | None, str]:
-    with get_db() as conn:
-        mode_row = conn.execute("SELECT value FROM settings WHERE key = 'llm_mode'").fetchone()
-        llm_mode = (mode_row["value"] if mode_row else "ollama").strip().lower()
+    if include_local_context:
+        with get_db() as conn:
+            mode_row = conn.execute("SELECT value FROM settings WHERE key = 'llm_mode'").fetchone()
+            llm_mode = (mode_row["value"] if mode_row else "ollama").strip().lower()
+    else:
+        llm_mode = "ollama"
 
     llm_res = None
     provider_label = ""
     if llm_mode == "gemini":
-        llm_res = generate_gemini_reply(user_message, skill_slug, thinking_mode, extra_context)
+        llm_res = generate_gemini_reply(
+            user_message, skill_slug, thinking_mode, extra_context, include_local_context=include_local_context
+        )
         if llm_res:
             provider_label = "Gemini API"
         else:
-            llm_res = generate_ollama_reply(user_message, skill_slug, thinking_mode, extra_context)
+            llm_res = generate_ollama_reply(
+                user_message, skill_slug, thinking_mode, extra_context, include_local_context=include_local_context
+            )
             if llm_res:
                 provider_label = "Local Ollama"
-    elif llm_mode == "ollama":
-        llm_res = generate_ollama_reply(user_message, skill_slug, thinking_mode, extra_context)
-        if llm_res:
-            provider_label = "Local Ollama"
     else:
-        # "auto" stays local-only; the core product must not require a paid API.
-        llm_res = generate_ollama_reply(user_message, skill_slug, thinking_mode, extra_context)
+        # "ollama" and "auto" stay local-only; the core product must not require a paid API.
+        llm_res = generate_ollama_reply(
+            user_message, skill_slug, thinking_mode, extra_context, include_local_context=include_local_context
+        )
         if llm_res:
             provider_label = "Local Ollama"
 

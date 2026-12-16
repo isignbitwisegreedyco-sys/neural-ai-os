@@ -8,7 +8,7 @@ export default function AuthModal({ initialMode = "signup", onClose, onAuthentic
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [targetRole, setTargetRole] = useState("Any suitable role");
-  const [targetLocation, setTargetLocation] = useState("Any location");
+  const [targetLocation, setTargetLocation] = useState("India & Worldwide / Remote");
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [infoMsg, setInfoMsg] = useState("");
@@ -206,7 +206,7 @@ export default function AuthModal({ initialMode = "signup", onClose, onAuthentic
                   type="text"
                   value={targetLocation}
                   onChange={(e) => setTargetLocation(e.target.value)}
-                  placeholder="Any location"
+                  placeholder="India & Worldwide / Remote"
                   className="w-full px-3 py-2 rounded-xl bg-stone-50 border border-stone-200 focus:bg-white focus:border-[#111111] focus:outline-none text-xs"
                 />
               </div>
@@ -225,6 +225,34 @@ export default function AuthModal({ initialMode = "signup", onClose, onAuthentic
               : "Log in with Supabase"}
             <ArrowRight className="h-4 w-4" />
           </button>
+
+          {!isSupabaseConfigured && (
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={async () => {
+                setErrorMsg("");
+                setSubmitting(true);
+                try {
+                  await onAuthenticate({
+                    id: "local-workspace",
+                    name: name.trim() || "Local Workspace",
+                    email: email.trim(),
+                    authProvider: "local",
+                    target_role: targetRole.trim() || "Any suitable role",
+                    target_location: targetLocation.trim() || "India & Worldwide / Remote",
+                  });
+                } catch (err) {
+                  setErrorMsg(err?.message || "Local FastAPI backend is not reachable.");
+                } finally {
+                  setSubmitting(false);
+                }
+              }}
+              className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-800 font-semibold text-xs transition"
+            >
+              Continue with Local FastAPI Backend (no Supabase keys yet)
+            </button>
+          )}
         </form>
       </div>
     </div>

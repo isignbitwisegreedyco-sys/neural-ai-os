@@ -186,6 +186,8 @@ def init_db() -> None:
         # Safe migrations for existing databases
         _ensure_column(conn, "messages", "thinking_trace", "TEXT DEFAULT ''")
         _ensure_column(conn, "messages", "skill_used", "TEXT DEFAULT ''")
+        _ensure_column(conn, "job_applications", "source_url", "TEXT DEFAULT ''")
+        _ensure_column(conn, "job_applications", "details_json", "TEXT DEFAULT '{}'")
 
         now = utc_now()
         default_settings = [

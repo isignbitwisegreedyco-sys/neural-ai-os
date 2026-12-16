@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Any, Dict, List, Optional
 from io import BytesIO
 
@@ -15,6 +16,13 @@ from pydantic import BaseModel, Field
 from agents import custom_plugins
 from agents.browser_agent import browse_webpage, fill_form_on_webpage, list_browser_sessions, web_search
 from agents.code_studio import list_workspace_files, run_python_sandbox
+from agents.discovery_sources import find_company_referrers
+from agents.email_sender import send_ready_email
+from agents.resume_matcher import (
+    build_tailored_application_email,
+    build_tailored_referral_message,
+    parse_resume_evidence,
+)
 from agents.skills_engine import (
     create_skill,
     delete_knowledge,
@@ -36,6 +44,7 @@ from agents.file_context import (
     save_uploaded_file,
 )
 from agents.job_hunter import (
+    _get_active_resume,
     add_job,
     generate_apply_draft,
     generate_referral_draft,
@@ -119,10 +128,13 @@ class JobProfileUpdateRequest(BaseModel):
     candidate_name: str = ""
     candidate_email: str = ""
     target_role: str = "Any Role"
-    target_location: str = "Worldwide / Remote"
+    target_location: str = "India & Worldwide / Remote"
+    india_priority: bool = True
+    followed_companies: str = ""
+    college: str = ""
     skills_summary: str = ""
     salary: str = "Negotiable"
-    work_authorization: str = "Open to local, remote, or visa-sponsored roles"
+    work_authorization: str = "Open to India, remote, or visa-sponsored roles"
     availability: str = "Immediate"
 
 
@@ -497,23 +509,41 @@ async def recover_durable_agent_run(
 # ---------- Neural Self-Evolution & Auto-Heal Endpoints ----------
 
 
+def _is_cloud_configured() -> bool:
+    return bool(os.getenv("SUPABASE_URL", "").strip())
+
+
+def _require_local_or_cloud_auth(authorization: Any, allow_in_cloud: bool = True) -> None:
+    auth_header = authorization if isinstance(authorization, str) else ""
+    if _is_cloud_configured():
+        if not allow_in_cloud and os.getenv("NEURAL_ALLOW_REMOTE_CODE_EXEC", "").strip().lower() != "true":
+            raise HTTPException(
+                status_code=403,
+                detail="Host code execution / self-modification is disabled in cloud mode.",
+            )
+        _authenticated_cloud_data(auth_header)
+
+
 @app.get("/api/evolve/diagnostics")
 def get_diagnostics() -> Dict[str, Any]:
     return run_diagnostics()
 
 
 @app.post("/api/evolve/heal")
-def post_auto_heal() -> Dict[str, Any]:
+def post_auto_heal(authorization: str = Header(default="")) -> Dict[str, Any]:
+    _require_local_or_cloud_auth(authorization, allow_in_cloud=False)
     return run_auto_heal()
 
 
 @app.get("/api/evolve/list")
-def get_evolutions() -> Dict[str, Any]:
+def get_evolutions(authorization: str = Header(default="")) -> Dict[str, Any]:
+    _require_local_or_cloud_auth(authorization)
     return {"evolutions": list_evolutions()}
 
 
 @app.post("/api/evolve/propose")
-def post_propose_evolution(payload: EvolvePromptRequest) -> Dict[str, Any]:
+def post_propose_evolution(payload: EvolvePromptRequest, authorization: str = Header(default="")) -> Dict[str, Any]:
+    _require_local_or_cloud_auth(authorization, allow_in_cloud=False)
     try:
         return {"evolution": propose_evolution(payload.prompt)}
     except ValueError as exc:
@@ -521,7 +551,8 @@ def post_propose_evolution(payload: EvolvePromptRequest) -> Dict[str, Any]:
 
 
 @app.post("/api/evolve/apply/{evo_id}")
-def post_apply_evolution(evo_id: int) -> Dict[str, Any]:
+def post_apply_evolution(evo_id: int, authorization: str = Header(default="")) -> Dict[str, Any]:
+    _require_local_or_cloud_auth(authorization, allow_in_cloud=False)
     try:
         return apply_evolution(evo_id)
     except LookupError as exc:
@@ -1136,12 +1167,14 @@ def api_delete_knowledge(item_id: int) -> Dict[str, Any]:
 
 
 @app.get("/api/code/files")
-def api_code_files() -> Dict[str, Any]:
+def api_code_files(authorization: str = Header(default="")) -> Dict[str, Any]:
+    _require_local_or_cloud_auth(authorization)
     return {"files": list_workspace_files()}
 
 
 @app.post("/api/code/run")
-def api_code_run(payload: CodeRunRequest) -> Dict[str, Any]:
+def api_code_run(payload: CodeRunRequest, authorization: str = Header(default="")) -> Dict[str, Any]:
+    _require_local_or_cloud_auth(authorization, allow_in_cloud=False)
     return run_python_sandbox(payload.code, payload.filename)
 
 
@@ -1171,12 +1204,18 @@ def create_job(payload: JobCreateRequest) -> Dict[str, Any]:
 
 
 @app.get("/api/jobs/hidden-radar")
-def api_hidden_radar() -> Dict[str, Any]:
+def api_hidden_radar(authorization: str = Header(default="")) -> Dict[str, Any]:
+    auth_header = authorization if isinstance(authorization, str) else ""
+    if auth_header.lower().startswith("bearer "):
+        data, user = _authenticated_cloud_data(auth_header)
+        ctx = _load_cloud_candidate_context(data, user)
+        return get_hidden_job_radar(profile_override=ctx, active_resume_name=ctx.get("resume_filename") or "Cloud Resume")
     return get_hidden_job_radar()
 
 
 @app.get("/api/jobs/referrals")
-def api_list_referrals() -> Dict[str, Any]:
+def api_list_referrals(authorization: str = Header(default="")) -> Dict[str, Any]:
+    _require_local_or_cloud_auth(authorization)
     return {"referrals": list_referrals()}
 
 
@@ -1320,7 +1359,8 @@ def get_logs() -> Dict[str, Any]:
 
 
 @app.get("/api/settings")
-def get_settings() -> Dict[str, Any]:
+def get_settings(authorization: str = Header(default="")) -> Dict[str, Any]:
+    _require_local_or_cloud_auth(authorization)
     with get_db() as conn:
         rows = conn.execute("SELECT key, value, updated_at FROM settings ORDER BY key").fetchall()
     items = rows_to_dicts(rows)
@@ -1331,7 +1371,8 @@ def get_settings() -> Dict[str, Any]:
 
 
 @app.post("/api/settings/llm")
-def update_llm_settings(payload: LlmSettingsRequest) -> Dict[str, Any]:
+def update_llm_settings(payload: LlmSettingsRequest, authorization: str = Header(default="")) -> Dict[str, Any]:
+    _require_local_or_cloud_auth(authorization)
     now = utc_now()
     updates = {"llm_mode": payload.llm_mode.strip().lower()}
     if payload.ollama_model.strip():
@@ -1367,15 +1408,86 @@ class JobPlanPreviewRequest(BaseModel):
 
 class JobPlanExecuteRequest(BaseModel):
     target_role: str = Field(default="Any suitable role", min_length=2, max_length=160)
-    target_location: str = Field(default="Any location", min_length=2, max_length=160)
+    target_location: str = Field(default="India & Worldwide / Remote", min_length=2, max_length=160)
     candidate_name: str = Field(default="Candidate", max_length=160)
     candidate_email: str = Field(default="", max_length=200)
     skills: List[str] = Field(default_factory=list)
     resume_text: str = Field(default="", max_length=12000)
+    india_priority: bool = True
+    followed_companies: List[str] = Field(default_factory=list)
+    college: str = Field(default="", max_length=160)
     include_hopin_market_intel: bool = False
     seed_jobs: List[Dict[str, Any]] = Field(default_factory=list)
     offline_mode: bool = False
+    max_results: int = Field(default=8, ge=1, le=20)
     approved_steps: List[str] = Field(default_factory=list)
+
+
+class DraftPairRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    company: str = Field(..., min_length=1, max_length=200)
+    location: str = Field(default="India / Remote", max_length=200)
+    source_url: str = Field(default="", max_length=1000)
+    snippet: str = Field(default="", max_length=4000)
+    contact_email: str = Field(default="", max_length=200)
+    candidate_name: str = Field(default="", max_length=160)
+    candidate_email: str = Field(default="", max_length=200)
+    skills: List[str] = Field(default_factory=list)
+    resume_text: str = Field(default="", max_length=12000)
+    college: str = Field(default="", max_length=160)
+    referrer_name: str = Field(default="", max_length=160)
+    referrer_email: str = Field(default="", max_length=200)
+    post_context: str = Field(default="", max_length=500)
+    find_referrers: bool = False
+
+
+class ReadySendRequest(BaseModel):
+    to_email: str = Field(default="", max_length=200)
+    subject: str = Field(..., min_length=1, max_length=300)
+    body: str = Field(..., min_length=1, max_length=12000)
+    confirm_level3: bool = False
+    job_id: Optional[str] = None
+    kind: str = Field(default="application", pattern="^(application|referral)$")
+    gmail_access_token: str = Field(default="", max_length=1000)
+    smtp_email: str = Field(default="", max_length=200)
+    smtp_password: str = Field(default="", max_length=300)
+
+
+class CloudChatRequest(BaseModel):
+    conversation_id: str = Field(..., min_length=1, max_length=100)
+    message: str = Field(..., min_length=1, max_length=8000)
+    thinking_mode: str = Field(default="deep", pattern="^(fast|deep)$")
+    skill_slug: str = Field(default="", max_length=80)
+
+
+def _split_csv_list(raw: Any) -> List[str]:
+    if isinstance(raw, list):
+        return [str(x).strip() for x in raw if str(x).strip()]
+    if isinstance(raw, str):
+        return [s.strip() for s in re.split(r"[,;\n]+", raw) if s.strip()]
+    return []
+
+
+def _load_cloud_candidate_context(data: Any, user: Dict[str, Any]) -> Dict[str, Any]:
+    """Load the user's cloud profile and active resume from Supabase."""
+    profile_row = data.get_profile(user["id"]) or {}
+    pjson = profile_row.get("profile_json") or {}
+    docs = data.list_owned("documents", user["id"], limit=25)
+    resume_doc = next((d for d in docs if d.get("is_resume")), None) or (docs[0] if docs else {})
+    return {
+        "candidate_name": profile_row.get("display_name") or user.get("email", "Candidate").split("@")[0],
+        "candidate_email": pjson.get("candidate_email") or user.get("email") or "",
+        "target_role": pjson.get("target_role") or "Any suitable role",
+        "target_location": pjson.get("target_location") or "India & Worldwide / Remote",
+        "india_priority": pjson.get("india_priority", True),
+        "followed_companies": _split_csv_list(pjson.get("followed_companies")),
+        "college": str(pjson.get("college") or "").strip(),
+        "skills": _split_csv_list(pjson.get("skills_summary")),
+        "work_authorization": str(pjson.get("work_authorization") or "Open to India, remote, or visa-sponsored roles"),
+        "availability": str(pjson.get("availability") or "Immediate"),
+        "resume_text": str((resume_doc or {}).get("extracted_text") or "")[:12000],
+        "resume_filename": str((resume_doc or {}).get("filename") or ""),
+    }
 
 
 @app.post("/api/jobs/plan-preview")
@@ -1397,35 +1509,429 @@ async def execute_global_job_hunter(
     payload: JobPlanExecuteRequest,
     authorization: str = Header(default=""),
 ) -> Dict[str, Any]:
-    """Launch a durable, executable global Job Hunter DAG run persisted to the user's cloud account."""
+    """Launch a durable, executable India-priority & global Job + Referral DAG run."""
     data, user = _authenticated_cloud_data(authorization)
     runner = _get_durable_runner(data)
+    cloud_ctx = _load_cloud_candidate_context(data, user)
+
+    resume_text = payload.resume_text.strip() or cloud_ctx["resume_text"]
+    skills = payload.skills or cloud_ctx["skills"]
+    followed = payload.followed_companies or cloud_ctx["followed_companies"]
+    college = payload.college.strip() or cloud_ctx["college"]
+    cand_name = (
+        cloud_ctx["candidate_name"]
+        if payload.candidate_name == "Candidate" and cloud_ctx["candidate_name"]
+        else payload.candidate_name
+    )
+    cand_email = payload.candidate_email.strip() or cloud_ctx["candidate_email"]
+
     plan = build_job_search_plan(
         target_role=payload.target_role,
         target_location=payload.target_location,
         include_hopin_market_intel=payload.include_hopin_market_intel,
+        india_priority=payload.india_priority,
+        followed_companies=followed,
+        college=college,
     )
     plan_dict = plan_to_dict(plan)
     for step in plan_dict["steps"]:
         if step["step_id"] == "load_candidate":
             step["inputs"] = {
-                "candidate_name": payload.candidate_name,
-                "candidate_email": payload.candidate_email,
+                "candidate_name": cand_name,
+                "candidate_email": cand_email,
                 "target_role": payload.target_role,
                 "target_location": payload.target_location,
-                "skills": payload.skills,
-                "resume_text": payload.resume_text,
+                "india_priority": payload.india_priority,
+                "followed_companies": followed,
+                "college": college,
+                "work_authorization": cloud_ctx["work_authorization"],
+                "availability": cloud_ctx["availability"],
+                "skills": skills,
+                "resume_text": resume_text,
             }
         elif step["step_id"] in {"discover_primary", "discover_hidden"}:
             step["inputs"] = {
                 "target_role": payload.target_role,
                 "target_location": payload.target_location,
+                "india_priority": payload.india_priority,
+                "followed_companies": followed,
+                "max_results": payload.max_results,
                 **({"seed_jobs": payload.seed_jobs} if payload.seed_jobs else {}),
             }
-        elif step["step_id"] in {"market_research", "company_research"} and payload.offline_mode:
+        elif step["step_id"] in {"market_research", "company_research", "referral_research"} and payload.offline_mode:
             step["inputs"]["offline_mode"] = True
     snapshot = await runner.start_run(user["id"], plan_dict, approved_steps=payload.approved_steps)
     return {**snapshot, "execution_started": True, "persistence": "supabase"}
+
+
+@app.post("/api/jobs/local-execute")
+async def execute_local_job_hunter(payload: JobPlanExecuteRequest) -> Dict[str, Any]:
+    """Execute the India-priority & global Job + Referral workflow locally and persist results in SQLite."""
+    prof = get_job_profile()
+    resume = _get_active_resume()
+    resume_text = payload.resume_text.strip() or str(resume.get("extracted_text") or "")
+    skills = payload.skills or _split_csv_list(prof.get("skills_summary"))
+    followed = payload.followed_companies or _split_csv_list(prof.get("followed_companies"))
+    college = payload.college.strip() or str(prof.get("college") or "")
+    cand_name = prof.get("candidate_name") or payload.candidate_name or "Candidate"
+    cand_email = payload.candidate_email.strip() or prof.get("candidate_email") or ""
+
+    plan = build_job_search_plan(
+        target_role=payload.target_role or prof.get("target_role") or "Any suitable role",
+        target_location=payload.target_location or prof.get("target_location") or "India & Worldwide / Remote",
+        include_hopin_market_intel=payload.include_hopin_market_intel,
+        india_priority=payload.india_priority,
+        followed_companies=followed,
+        college=college,
+    )
+    plan_dict = plan_to_dict(plan)
+    for step in plan_dict["steps"]:
+        if step["step_id"] == "load_candidate":
+            step["inputs"] = {
+                "candidate_name": cand_name,
+                "candidate_email": cand_email,
+                "target_role": payload.target_role,
+                "target_location": payload.target_location,
+                "india_priority": payload.india_priority,
+                "followed_companies": followed,
+                "college": college,
+                "work_authorization": prof.get("work_authorization", ""),
+                "availability": prof.get("availability", "Immediate"),
+                "skills": skills,
+                "resume_text": resume_text,
+            }
+        elif step["step_id"] in {"discover_primary", "discover_hidden"}:
+            step["inputs"] = {
+                "target_role": payload.target_role,
+                "target_location": payload.target_location,
+                "india_priority": payload.india_priority,
+                "followed_companies": followed,
+                "max_results": payload.max_results,
+                **({"seed_jobs": payload.seed_jobs} if payload.seed_jobs else {}),
+            }
+        elif step["step_id"] in {"market_research", "company_research", "referral_research"} and payload.offline_mode:
+            step["inputs"]["offline_mode"] = True
+
+    result = await execute_plan(plan_dict, approved_steps=payload.approved_steps)
+    drafts = (result["steps"].get("prepare_drafts", {}).get("result") or {}).get("drafts") or []
+    scored_by_url = {
+        str(j.get("source_url") or "").strip().lower(): j
+        for j in ((result["steps"].get("score_fit", {}).get("result") or {}).get("all_scored") or [])
+    }
+    imported = 0
+    for d in drafts:
+        scored_item = scored_by_url.get(str(d.get("source_url") or "").strip().lower(), {})
+        reasons_text = " | ".join(scored_item.get("reasons") or [])
+        details_obj = {
+            "source": d.get("source") or "AI Discovery",
+            "matched_skills": d.get("matched_skills") or [],
+            "application_email": d.get("application_email") or {},
+            "referral_leads": d.get("referral_leads") or [],
+            "referral_drafts": d.get("referral_drafts") or [],
+        }
+        saved = add_job(
+            title=d["title"],
+            company=d["company"],
+            location=d["location"],
+            source=d.get("source") or "AI Discovery",
+            sponsorship_note=d.get("source_url") or "Verify work authorization",
+            notes=f"Matched skills: {', '.join(d.get('matched_skills') or [])}",
+            source_url=d.get("source_url") or "",
+            details=details_obj,
+            match_score_override=d.get("match_score"),
+            match_reasons_override=reasons_text,
+        )
+        if not saved.get("duplicate") and saved.get("job"):
+            imported += 1
+            job_id = saved["job"]["id"]
+            update_job_status(job_id, "ready_to_send")
+            for r_draft in (d.get("referral_drafts") or [])[:2]:
+                generate_referral_draft(
+                    job_id,
+                    referrer_name=r_draft.get("referrer_name") or "Team Member",
+                    referrer_email=r_draft.get("referrer_email") or "",
+                    post_context=r_draft.get("reason") or "",
+                    custom_subject=r_draft.get("subject") or "",
+                    custom_body=r_draft.get("body") or "",
+                )
+    return {**result, "drafts": drafts, "imported_count": imported, "execution_started": True, "persistence": "sqlite"}
+
+
+class LocalSavePairRequest(BaseModel):
+    job_id: int
+    details: Dict[str, Any]
+
+
+@app.post("/api/jobs/local-save-pair")
+def local_save_job_pair(payload: LocalSavePairRequest) -> Dict[str, Any]:
+    """Persist refreshed Apply + Referral drafts into SQLite for local-mode jobs."""
+    now = utc_now()
+    with get_db() as conn:
+        existing = conn.execute("SELECT * FROM job_applications WHERE id = ?", (payload.job_id,)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Job not found")
+        conn.execute(
+            "UPDATE job_applications SET details_json = ?, status = 'ready_to_send', updated_at = ? WHERE id = ?",
+            (json.dumps(payload.details), now, payload.job_id),
+        )
+    return {"saved": True, "job_id": payload.job_id}
+
+
+@app.post("/api/jobs/import-run/{run_id}")
+def import_job_run_results(
+    run_id: str,
+    authorization: str = Header(default=""),
+) -> Dict[str, Any]:
+    """Import shortlisted opportunities and pre-written apply/referral drafts from a durable run into Supabase."""
+    data, user = _authenticated_cloud_data(authorization)
+    runner = _get_durable_runner(data)
+    try:
+        snapshot = runner.get_run_snapshot(user["id"], run_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+    steps_by_key = {s["step_key"]: s for s in snapshot.get("steps") or []}
+    drafts = (steps_by_key.get("prepare_drafts", {}).get("output_json") or {}).get("drafts") or []
+    existing = data.list_owned("job_applications", user["id"], limit=300)
+    seen_urls = {str(j.get("source_url") or "").strip().lower() for j in existing if j.get("source_url")}
+    seen_pairs = {(str(j.get("title") or "").strip().lower(), str(j.get("company") or "").strip().lower()) for j in existing}
+
+    created_rows: List[Dict[str, Any]] = []
+    for d in drafts:
+        url = str(d.get("source_url") or "").strip()
+        pair = (str(d.get("title") or "").strip().lower(), str(d.get("company") or "").strip().lower())
+        if (url and url.lower() in seen_urls) or pair in seen_pairs:
+            continue
+        if url:
+            seen_urls.add(url.lower())
+        seen_pairs.add(pair)
+        row = data.insert_owned(
+            "job_applications",
+            user["id"],
+            {
+                "title": d["title"],
+                "company": d["company"],
+                "location": d.get("location") or "India / Remote",
+                "source_url": url or None,
+                "status": "ready_to_send",
+                "match_score": d.get("match_score"),
+                "eligibility": d.get("eligibility") or "review_required",
+                "details": {
+                    "source": d.get("source") or "AI Discovery",
+                    "matched_skills": d.get("matched_skills") or [],
+                    "application_email": d.get("application_email") or {},
+                    "referral_leads": d.get("referral_leads") or [],
+                    "referral_drafts": d.get("referral_drafts") or [],
+                    "run_id": run_id,
+                },
+            },
+        )
+        created_rows.append(row)
+    return {"imported_count": len(created_rows), "jobs": created_rows, "persistence": "supabase"}
+
+
+@app.post("/api/jobs/draft-pair")
+def generate_stateless_draft_pair(
+    payload: DraftPairRequest,
+    authorization: str = Header(default=""),
+) -> Dict[str, Any]:
+    """Generate resume-grounded apply email + referral drafts for any job (works with cloud UUIDs or local jobs)."""
+    cand_name = payload.candidate_name.strip()
+    cand_email = payload.candidate_email.strip()
+    skills = list(payload.skills)
+    resume_text = payload.resume_text.strip()
+    college = payload.college.strip()
+    work_auth = "Open to India, remote, or visa-sponsored roles"
+    availability = "Immediate"
+
+    if authorization.lower().startswith("bearer "):
+        data, user = _authenticated_cloud_data(authorization)
+        ctx = _load_cloud_candidate_context(data, user)
+        cand_name = cand_name or ctx["candidate_name"]
+        cand_email = cand_email or ctx["candidate_email"]
+        skills = skills or ctx["skills"]
+        resume_text = resume_text or ctx["resume_text"]
+        college = college or ctx["college"]
+        work_auth = ctx["work_authorization"]
+        availability = ctx["availability"]
+    else:
+        prof = get_job_profile()
+        local_resume = _get_active_resume()
+        cand_name = cand_name or prof.get("candidate_name") or "Candidate"
+        cand_email = cand_email or prof.get("candidate_email") or ""
+        skills = skills or _split_csv_list(prof.get("skills_summary"))
+        resume_text = resume_text or str(local_resume.get("extracted_text") or "")
+        college = college or str(prof.get("college") or "")
+        work_auth = prof.get("work_authorization") or work_auth
+        availability = prof.get("availability") or availability
+
+    evidence = parse_resume_evidence(resume_text, skills=skills, college_hint=college)
+    candidate = {
+        "candidate_name": cand_name or "Candidate",
+        "candidate_email": cand_email,
+        "work_authorization": work_auth,
+        "availability": availability,
+        "skills": evidence.get("skills") or skills,
+    }
+    job = {
+        "title": payload.title,
+        "company": payload.company,
+        "location": payload.location,
+        "source_url": payload.source_url,
+        "snippet": payload.snippet,
+        "contact_email": payload.contact_email,
+        "matched_skills": evidence.get("skills")[:5],
+    }
+    app_email = build_tailored_application_email(job, candidate, evidence)
+
+    if payload.referrer_name.strip() or payload.referrer_email.strip() or payload.post_context.strip():
+        leads = [{
+            "company": payload.company,
+            "name": payload.referrer_name.strip() or "Team Member",
+            "role": f"Employee at {payload.company}",
+            "email": payload.referrer_email.strip(),
+            "email_verified_publicly": bool(payload.referrer_email.strip()),
+            "outreach_channel": "email" if payload.referrer_email.strip() else "linkedin_note",
+            "profile_or_post_url": "",
+            "reason": payload.post_context.strip() or "User-selected contact",
+        }]
+    elif payload.find_referrers:
+        leads = find_company_referrers(payload.company, target_role=payload.title, college=evidence.get("college") or college, max_results=3)
+    else:
+        leads = [{
+            "company": payload.company,
+            "name": f"{payload.company} Team Lead",
+            "role": f"Employee at {payload.company}",
+            "email": "",
+            "email_verified_publicly": False,
+            "outreach_channel": "linkedin_note",
+            "profile_or_post_url": "",
+            "reason": "Direct referral outreach",
+        }]
+
+    referral_drafts = [build_tailored_referral_message(job, lead, candidate, evidence) for lead in leads]
+    return {
+        "application_email": app_email,
+        "referral_leads": leads,
+        "referral_drafts": referral_drafts,
+        "evidence": evidence,
+    }
+
+
+@app.post("/api/jobs/ready-send")
+def ready_send_email(
+    payload: ReadySendRequest,
+    authorization: str = Header(default=""),
+) -> Dict[str, Any]:
+    """Send an explicitly Level-3-approved application or referral email, or return Gmail Compose URL."""
+    auth_header = authorization if isinstance(authorization, str) else ""
+    cloud_auth = None
+    if auth_header.lower().startswith("bearer "):
+        cloud_auth = _authenticated_cloud_data(auth_header)
+
+    try:
+        res = send_ready_email(
+            to_email=payload.to_email,
+            subject=payload.subject,
+            body=payload.body,
+            confirm_level3=payload.confirm_level3,
+            gmail_access_token=payload.gmail_access_token,
+            smtp_email=payload.smtp_email,
+            smtp_password=payload.smtp_password,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    status_updated = False
+    if res.get("sent") and payload.job_id:
+        next_status = "applied" if payload.kind == "application" else "referral_sent"
+        if cloud_auth is not None:
+            data, user = cloud_auth
+            try:
+                data.update_owned("job_applications", user["id"], payload.job_id, {"status": next_status})
+                status_updated = True
+            except Exception:
+                status_updated = False
+        elif str(payload.job_id).isdigit():
+            try:
+                update_job_status(int(payload.job_id), next_status)
+                status_updated = True
+            except Exception:
+                status_updated = False
+    return {**res, "status_updated": status_updated}
+
+
+@app.post("/api/cloud/chat")
+def cloud_chat(
+    payload: CloudChatRequest,
+    authorization: str = Header(default=""),
+) -> Dict[str, Any]:
+    """Chat grounded in the signed-in user's Supabase profile, resume, memories, and knowledge."""
+    data, user = _authenticated_cloud_data(authorization)
+    conv = data.get_owned("conversations", user["id"], payload.conversation_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    user_msg = data.insert_owned(
+        "messages",
+        user["id"],
+        {"conversation_id": payload.conversation_id, "role": "user", "content": payload.message, "metadata": {}},
+    )
+    ctx = _load_cloud_candidate_context(data, user)
+    memories = data.list_owned("memories", user["id"], limit=20)
+    knowledge = data.list_owned("knowledge_items", user["id"], limit=10)
+    mem_lines = "\n".join(f"- [{m.get('category')}] {m.get('memory_key')}: {m.get('memory_value')}" for m in memories)
+    know_lines = "\n".join(f"- {k.get('title')}: {str(k.get('content_text') or '')[:200]}" for k in knowledge)
+    extra = (
+        f"CLOUD CANDIDATE PROFILE:\nName: {ctx['candidate_name']} | Role: {ctx['target_role']} | "
+        f"Location: {ctx['target_location']} | India Priority: {ctx['india_priority']} | "
+        f"Followed Companies: {', '.join(ctx['followed_companies'])}\n"
+        f"Skills: {', '.join(ctx['skills'])}\n\n"
+        f"CLOUD RESUME ({ctx['resume_filename'] or 'none'}):\n{ctx['resume_text'][:3500]}\n\n"
+        f"CLOUD MEMORIES:\n{mem_lines or '- None'}\n\n"
+        f"CLOUD KNOWLEDGE:\n{know_lines or '- None'}"
+    )
+    llm_res, provider = _query_neural_brain(
+        payload.message,
+        skill_slug=payload.skill_slug,
+        thinking_mode=payload.thinking_mode,
+        extra_context=extra,
+        include_local_context=False,
+    )
+    if llm_res:
+        thought, clean = _split_thinking_block(llm_res["reply"])
+        assistant_text = clean
+        provider_label = f"{provider} ({llm_res['model']})"
+    else:
+        evidence = parse_resume_evidence(ctx["resume_text"], skills=ctx["skills"], college_hint=ctx["college"])
+        skills_str = ", ".join(evidence["skills"]) or "no skills indexed yet"
+        assistant_text = (
+            f"Cloud profile active for {ctx['candidate_name']} (Role: {ctx['target_role']}, Location: {ctx['target_location']}).\n"
+            f"Resume: {ctx['resume_filename'] or 'No resume uploaded yet'} — Detected skills: {skills_str}.\n"
+            f"To unlock full generative reasoning in cloud chat, start local Ollama (`ollama pull llama3.2`) or set a Gemini API key in chat."
+        )
+        thought = ""
+        provider_label = "Cloud Context Grounder"
+
+    assistant_msg = data.insert_owned(
+        "messages",
+        user["id"],
+        {
+            "conversation_id": payload.conversation_id,
+            "role": "assistant",
+            "content": assistant_text,
+            "metadata": {"provider": provider_label, "thinking_trace": thought},
+        },
+    )
+    return {
+        "conversation_id": payload.conversation_id,
+        "user_message": user_msg,
+        "assistant_message": assistant_msg,
+        "provider": provider_label,
+        "persistence": "supabase",
+    }
 
 
 @app.get("/api/integrations/hopin/market-report")

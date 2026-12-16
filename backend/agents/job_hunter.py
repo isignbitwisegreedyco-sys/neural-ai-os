@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Tuple
+import json
+from typing import Any, Dict, List, Optional, Tuple
 
 from database import get_db, rows_to_dicts, utc_now
 
@@ -10,19 +11,19 @@ DEFAULT_JOB_PROFILE: Dict[str, Any] = {
     "candidate_name": "",
     "candidate_email": "",
     "target_role": "Any Role",
-    "target_location": "Worldwide / Remote",
+    "target_location": "India & Worldwide / Remote",
+    "india_priority": True,
+    "followed_companies": "",
+    "college": "",
     "skills_summary": "",
     "salary": "Negotiable",
-    "work_authorization": "Open to local, remote, or visa-sponsored roles",
+    "work_authorization": "Open to India, remote, or visa-sponsored roles",
     "availability": "Immediate",
     "supported_portals": [
-        "LinkedIn Posts (Hidden Jobs)",
-        "X / Twitter Posts (Hidden Jobs)",
-        "Indeed",
-        "Glassdoor",
-        "Wellfound",
-        "Naukri / Naukrigulf / Bayt",
-        "Company Career Portals",
+        "Official Company Portals (Greenhouse / Lever / Ashby / Workday / Zoho / Darwinbox)",
+        "Employee & Founder Posts (LinkedIn / X)",
+        "Listed India Boards (Naukri / Internshala / Wellfound / Indeed India)",
+        "Global Remote & Career Portals (Worldwide)",
     ],
 }
 
@@ -31,6 +32,9 @@ PROFILE_SETTING_KEYS = {
     "candidate_email": "profile_candidate_email",
     "target_role": "target_role",
     "target_location": "target_location",
+    "india_priority": "profile_india_priority",
+    "followed_companies": "profile_followed_companies",
+    "college": "profile_college",
     "skills_summary": "profile_skills_summary",
     "salary": "profile_salary",
     "work_authorization": "profile_work_authorization",
@@ -48,20 +52,25 @@ def get_job_profile() -> Dict[str, Any]:
     for field, setting_key in PROFILE_SETTING_KEYS.items():
         val = settings_map.get(setting_key)
         if val is not None:
-            profile[field] = val
+            if field == "india_priority":
+                profile[field] = str(val).strip().lower() not in {"false", "0", "no"}
+            else:
+                profile[field] = val
 
     return profile
 
 
 def update_job_profile(updates: Dict[str, Any]) -> Dict[str, Any]:
-    """Persist user-configured job profile (any person, any role, any location)."""
+    """Persist user-configured job profile (India-priority + global)."""
     now = utc_now()
     with get_db() as conn:
         for field, setting_key in PROFILE_SETTING_KEYS.items():
             if field in updates and updates[field] is not None:
+                raw_val = updates[field]
+                str_val = ("true" if raw_val else "false") if field == "india_priority" else str(raw_val).strip()
                 conn.execute(
                     "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
-                    (setting_key, str(updates[field]).strip(), now),
+                    (setting_key, str_val, now),
                 )
         conn.execute(
             """
@@ -189,64 +198,72 @@ def score_job_opportunity(
     return score, " | ".join(reasons)
 
 
-def get_hidden_job_radar() -> Dict[str, Any]:
+def get_hidden_job_radar(profile_override: Optional[Dict[str, Any]] = None, active_resume_name: str = "") -> Dict[str, Any]:
     """Generate live Hidden Jobs & Warm Referrer X-Ray queries for any role & location."""
-    profile = get_job_profile()
-    resume = _get_active_resume()
+    profile = profile_override if profile_override is not None else get_job_profile()
+    resume_name = active_resume_name or (_get_active_resume()["filename"] if profile_override is None else "Cloud Resume")
 
     raw_role = (profile.get("target_role") or "Any Role").strip()
-    raw_loc = (profile.get("target_location") or "Worldwide / Remote").strip()
+    raw_loc = (profile.get("target_location") or "India & Worldwide / Remote").strip()
+    india_priority = bool(profile.get("india_priority", True))
+    college = (profile.get("college") or "").strip()
 
     is_any_role = raw_role.lower() in {"", "any", "any role", "all"}
     is_any_loc = any(w in raw_loc.lower() for w in ["worldwide", "anywhere", "global", "any"]) or not raw_loc
 
     role_clause = (
-        '("Software Engineer" OR "Consultant" OR "Analyst" OR "Product" OR "Operations")'
+        '("Software Engineer" OR "Product Analyst" OR "Associate Consultant" OR "Operations")'
         if is_any_role
         else f'"{raw_role}"'
     )
-    loc_clause = '("Remote" OR "Hiring Worldwide" OR "Relocation")' if is_any_loc else f'("{raw_loc}" OR "Remote")'
+    india_loc_clause = '("India" OR "Bengaluru" OR "Hyderabad" OR "Pune" OR "Mumbai" OR "Delhi" OR "Remote India")'
+    loc_clause = (
+        india_loc_clause
+        if (india_priority and is_any_loc)
+        else ('("Remote" OR "Hiring Worldwide")' if is_any_loc else f'("{raw_loc}" OR "Remote")')
+    )
 
     role_label = "Any Role" if is_any_role else raw_role
-    loc_label = "Worldwide / Remote" if is_any_loc else raw_loc
+    loc_label = "India & Worldwide / Remote" if (india_priority and is_any_loc) else raw_loc
+    alumni_part = f' OR "{college}"' if college else ""
 
     presets = [
         {
-            "id": "hidden-linkedin-posts",
-            "label": f"Hidden {role_label} Posts — {loc_label} (LinkedIn)",
-            "platform": "LinkedIn Posts",
+            "id": "official-portals-india",
+            "label": f"Official Company Portals — {role_label} ({loc_label})",
+            "platform": "Greenhouse / Lever / Ashby / Workday / Zoho",
+            "badge": "Official Portal",
+            "why": "Researches direct company career portals across India and global remote teams without job-board clutter.",
+            "query": f'(site:boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.ashbyhq.com OR site:zohorecruit.com OR site:darwinbox.in) {role_clause} {loc_clause}',
+        },
+        {
+            "id": "employee-posts-india",
+            "label": f"Employee & Founder Hiring Posts — {role_label} (LinkedIn / X)",
+            "platform": "LinkedIn & X Posts",
             "badge": "First 5 Applicants",
-            "why": "Finds hiring managers posting 'we're hiring' or 'DM your resume' before roles ever reach crowded job boards.",
-            "query": f'site:linkedin.com/posts ("hiring" OR "DM me" OR "send your resume") {role_clause} {loc_clause}',
+            "why": "Finds hiring managers & team leads posting 'hiring' or 'send your resume' before roles flood public boards.",
+            "query": f'(site:linkedin.com/posts OR site:x.com) ("we\'re hiring" OR "DM me" OR "send your resume" OR "email your resume") {role_clause} {loc_clause}',
         },
         {
-            "id": "hidden-x-founders",
-            "label": f"Hidden Founder & Hiring Team Posts — {loc_label} (X / LinkedIn)",
-            "platform": "X & LinkedIn",
-            "badge": "Early Bird",
-            "why": "Surfaces startup founders and team leads hiring directly on social feeds across any geography.",
-            "query": f'(site:x.com OR site:linkedin.com/posts) ("we\'re hiring" OR "hiring now" OR "email your resume") {role_clause} {loc_clause}',
-        },
-        {
-            "id": "warm-referrers-global",
-            "label": f"Warm Referrers ({role_label} · {loc_label})",
+            "id": "warm-referrers-india",
+            "label": f"Employee Referral Finder ({role_label} · {loc_label})",
             "platform": "LinkedIn Referrals",
             "badge": "Warm Referral",
-            "why": "Finds employees who explicitly offered referrals — never send a cold message.",
-            "query": f'site:linkedin.com/posts ("happy to refer" OR "can refer" OR "#referral") {role_clause} {loc_clause}',
+            "why": "Finds company employees offering referrals & alumni (excluding HR/interns) so you can ask for a referral while applying.",
+            "query": f'(site:linkedin.com/posts OR site:linkedin.com/in) ("happy to refer" OR "can refer" OR "#referral"{alumni_part}) {role_clause} {loc_clause} -recruiter -HR -intern',
         },
         {
-            "id": "direct-career-boards",
-            "label": f"Direct Company ATS Openings ({role_label} · {loc_label})",
-            "platform": "Greenhouse / Lever / Ashby",
-            "badge": "Direct Apply",
-            "why": "Searches direct company career pages worldwide (Greenhouse, Lever, Ashby, Workday) without third-party clutter.",
-            "query": f'(site:boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.ashbyhq.com) {role_clause} {loc_clause}',
+            "id": "global-and-india-boards",
+            "label": f"India Listed Boards + Global Remote ({role_label})",
+            "platform": "Naukri / Wellfound / Global ATS",
+            "badge": "Everywhere",
+            "why": "Covers Indian job boards alongside worldwide remote company career pages.",
+            "query": f'(site:naukri.com OR site:internshala.com OR site:wellfound.com OR site:boards.greenhouse.io) {role_clause} ("India" OR "Remote")',
         },
     ]
 
     return {
-        "active_resume": resume["filename"],
+        "active_resume": resume_name,
         "target_role": role_label,
         "target_location": loc_label,
         "presets": presets,
@@ -258,7 +275,14 @@ def list_jobs() -> List[Dict[str, Any]]:
         rows = conn.execute(
             "SELECT * FROM job_applications ORDER BY match_score DESC, id DESC"
         ).fetchall()
-        return rows_to_dicts(rows)
+        items = rows_to_dicts(rows)
+        for item in items:
+            raw_details = item.get("details_json") or "{}"
+            try:
+                item["details"] = json.loads(raw_details) if isinstance(raw_details, str) else (raw_details or {})
+            except Exception:
+                item["details"] = {}
+        return items
 
 
 def add_job(
@@ -268,10 +292,19 @@ def add_job(
     source: str = "LinkedIn Post (Hidden)",
     sponsorship_note: str = "Verify work authorization / remote policy",
     notes: str = "",
+    source_url: str = "",
+    details: Optional[Dict[str, Any]] = None,
+    match_score_override: Optional[int] = None,
+    match_reasons_override: str = "",
 ) -> Dict[str, Any]:
     """Add a job opportunity, compute relevance score, and prevent duplicates."""
     now = utc_now()
     score, reasons = score_job_opportunity(title, location, sponsorship_note, notes, source)
+    if match_score_override is not None:
+        score = max(0, min(100, int(match_score_override)))
+    if match_reasons_override.strip():
+        reasons = match_reasons_override.strip()
+    details_payload = json.dumps(details or {})
 
     with get_db() as conn:
         existing = conn.execute(
@@ -282,13 +315,18 @@ def add_job(
             (title.strip(), company.strip(), location.strip()),
         ).fetchone()
         if existing:
-            return {"duplicate": True, "job": dict(existing)}
+            job_dict = dict(existing)
+            try:
+                job_dict["details"] = json.loads(job_dict.get("details_json") or "{}")
+            except Exception:
+                job_dict["details"] = {}
+            return {"duplicate": True, "job": job_dict}
 
         cursor = conn.execute(
             """
             INSERT INTO job_applications
-                (title, company, location, source, sponsorship_note, match_score, match_reasons, status, notes, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'discovered', ?, ?, ?)
+                (title, company, location, source, sponsorship_note, match_score, match_reasons, status, notes, source_url, details_json, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'discovered', ?, ?, ?, ?, ?)
             """,
             (
                 title.strip(),
@@ -299,6 +337,8 @@ def add_job(
                 score,
                 reasons,
                 notes.strip(),
+                source_url.strip(),
+                details_payload,
                 now,
                 now,
             ),
@@ -319,7 +359,9 @@ def add_job(
             ),
         )
         row = conn.execute("SELECT * FROM job_applications WHERE id = ?", (job_id,)).fetchone()
-        return {"duplicate": False, "job": dict(row)}
+        job_dict = dict(row)
+        job_dict["details"] = details or {}
+        return {"duplicate": False, "job": job_dict}
 
 
 def update_job_status(job_id: int, status: str, notes: str = "") -> Dict[str, Any]:
@@ -329,8 +371,10 @@ def update_job_status(job_id: int, status: str, notes: str = "") -> Dict[str, An
         "tailored",
         "referral_sent",
         "ready_for_approval",
+        "ready_to_send",
         "applied",
         "interview",
+        "offer",
         "rejected",
         "skipped",
     }
@@ -448,6 +492,8 @@ def generate_referral_draft(
     referrer_name: str = "Hiring Team",
     referrer_email: str = "",
     post_context: str = "",
+    custom_subject: str = "",
+    custom_body: str = "",
 ) -> Dict[str, Any]:
     """Commercial warm referral ask grounded in the active user's profile & resume."""
     profile = get_job_profile()
@@ -478,8 +524,8 @@ def generate_referral_draft(
     )
     signoff_contact = f"\n{candidate_email}" if candidate_email else ""
 
-    subject = f"Quick referral ask: {job['title']} at {job['company']} — {candidate_name}"
-    body = (
+    subject = custom_subject.strip() or f"Quick referral ask: {job['title']} at {job['company']} — {candidate_name}"
+    body = custom_body.strip() or (
         f"Hi {first_name},\n\n"
         f"{opener}{skills_line}\n\n"
         f"I am available ({availability}) and would love to be considered for {job['title']} ({job['location']}). "

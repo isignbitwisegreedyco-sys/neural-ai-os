@@ -81,18 +81,21 @@ export default function App() {
   const [profileForm, setProfileForm] = useState({
     candidate_name: "",
     candidate_email: "",
-    target_role: "Any suitable role",
-    target_location: "Any location",
+    target_role: "Any Role",
+    target_location: "India & Worldwide / Remote",
+    india_priority: true,
+    followed_companies: "",
+    college: "",
     skills_summary: "",
-    work_authorization: "Open to local, remote, or visa-sponsored roles",
+    work_authorization: "Open to India, remote, or visa-sponsored roles",
     availability: "Immediate",
   });
   const [jobForm, setJobForm] = useState({
     title: "",
     company: "",
-    location: "Any location",
-    source: "LinkedIn Post (Hidden)",
-    sponsorship_note: "Remote / Open to relocation",
+    location: "India / Remote",
+    source: "Official Company Portal",
+    sponsorship_note: "Open to India / Remote",
     notes: "",
   });
 
@@ -132,7 +135,15 @@ export default function App() {
       }
     });
     const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session ? userFromSupabaseSession(session) : null);
+      if (!session) {
+        setUser(null);
+        return;
+      }
+      const nextUser = userFromSupabaseSession(session);
+      setUser((prev) => {
+        if (prev && prev.id === nextUser.id && prev.accessToken === nextUser.accessToken) return prev;
+        return nextUser;
+      });
     });
     return () => {
       mounted = false;
@@ -149,28 +160,16 @@ export default function App() {
     const reqOpts = isCloudAuth ? { accessToken: activeUser.accessToken } : {};
 
     try {
-      const [h, p, diag, radar, refs, settingsRes, sk, cf, ev] = await Promise.all([
+      const [h, p, diag, radar] = await Promise.all([
         apiFetch("/api/health", reqOpts),
         apiFetch("/api/permissions", reqOpts),
         apiFetch("/api/evolve/diagnostics", reqOpts),
         apiFetch("/api/jobs/hidden-radar", reqOpts),
-        apiFetch("/api/jobs/referrals", reqOpts),
-        apiFetch("/api/settings", reqOpts),
-        apiFetch("/api/skills", reqOpts),
-        apiFetch("/api/code/files", reqOpts),
-        apiFetch("/api/evolve/list", reqOpts),
       ]);
       setHealth(h);
       setPermissions(p || { autonomy_mode: "assistant", levels: [] });
       setDiagnostics(diag);
       setHiddenRadar(radar || { active_resume: "", presets: [] });
-      setReferrals(refs.referrals || []);
-      setSkills(sk.skills || []);
-      setCodeFiles(cf.files || []);
-      setEvolutions(ev.evolutions || []);
-      const settingsMap = Object.fromEntries((settingsRes?.settings || []).map((s) => [s.key, s.value]));
-      if (settingsMap.llm_mode) setLlmMode(settingsMap.llm_mode);
-      setHasGeminiKey(Boolean(settingsMap.gemini_api_key));
 
       if (isCloudAuth) {
         const [profRes, convsRes, memRes, jobsRes, knowRes, runsRes] = await Promise.all([
@@ -186,14 +185,22 @@ export default function App() {
         const mergedProfile = {
           candidate_name: profRes?.profile?.display_name || activeUser.name || "",
           candidate_email: cloudProfile.candidate_email || activeUser.email || "",
-          target_role: cloudProfile.target_role || activeUser.target_role || "Any suitable role",
-          target_location: cloudProfile.target_location || activeUser.target_location || "Any location",
+          target_role: cloudProfile.target_role || activeUser.target_role || "Any Role",
+          target_location: cloudProfile.target_location || activeUser.target_location || "India & Worldwide / Remote",
+          india_priority: cloudProfile.india_priority !== undefined ? Boolean(cloudProfile.india_priority) : true,
+          followed_companies: cloudProfile.followed_companies || "",
+          college: cloudProfile.college || "",
           skills_summary: cloudProfile.skills_summary || "",
-          work_authorization: cloudProfile.work_authorization || "Open to local, remote, or visa-sponsored roles",
+          work_authorization: cloudProfile.work_authorization || "Open to India, remote, or visa-sponsored roles",
           availability: cloudProfile.availability || "Immediate",
         };
         setProfileForm(mergedProfile);
-        setJobData({ profile: mergedProfile, jobs: jobsRes.jobs || [] });
+        const cloudJobs = jobsRes.jobs || [];
+        setJobData({ profile: mergedProfile, jobs: cloudJobs });
+        setReferrals([]);
+        setSkills([]);
+        setCodeFiles([]);
+        setEvolutions([]);
         setMemories(memRes.memories || []);
         setKnowledge(knowRes.knowledge || []);
         setAgentRuns(runsRes.runs || []);
@@ -219,22 +226,39 @@ export default function App() {
           setDocuments([]);
         }
       } else {
-        const [m, j, docs, kn] = await Promise.all([
+        const [m, j, docs, kn, memRes, refs, settingsRes, sk, cf, ev] = await Promise.all([
           apiFetch("/api/messages"),
           apiFetch("/api/jobs"),
           apiFetch("/api/files"),
           apiFetch("/api/knowledge"),
+          apiFetch("/api/memory"),
+          apiFetch("/api/jobs/referrals"),
+          apiFetch("/api/settings"),
+          apiFetch("/api/skills"),
+          apiFetch("/api/code/files"),
+          apiFetch("/api/evolve/list"),
         ]);
         setMessages(m.messages || []);
         setJobData(j || { profile: null, jobs: [] });
+        setMemories(memRes?.memory || []);
+        setReferrals(refs?.referrals || []);
+        setSkills(sk?.skills || []);
+        setCodeFiles(cf?.files || []);
+        setEvolutions(ev?.evolutions || []);
+        const settingsMap = Object.fromEntries((settingsRes?.settings || []).map((s) => [s.key, s.value]));
+        if (settingsMap.llm_mode) setLlmMode(settingsMap.llm_mode);
+        setHasGeminiKey(Boolean(settingsMap.gemini_api_key));
         if (j?.profile) {
           setProfileForm({
             candidate_name: j.profile.candidate_name || "",
             candidate_email: j.profile.candidate_email || "",
-            target_role: j.profile.target_role || "Any suitable role",
-            target_location: j.profile.target_location || "Any location",
+            target_role: j.profile.target_role || "Any Role",
+            target_location: j.profile.target_location || "India & Worldwide / Remote",
+            india_priority: j.profile.india_priority !== undefined ? Boolean(j.profile.india_priority) : true,
+            followed_companies: j.profile.followed_companies || "",
+            college: j.profile.college || "",
             skills_summary: j.profile.skills_summary || "",
-            work_authorization: j.profile.work_authorization || "Open to local, remote, or visa-sponsored roles",
+            work_authorization: j.profile.work_authorization || "Open to India, remote, or visa-sponsored roles",
             availability: j.profile.availability || "Immediate",
           });
         }
@@ -246,28 +270,35 @@ export default function App() {
     }
   };
 
+  const activeUserId = user?.id;
   useEffect(() => {
-    if (user) loadAll(user);
-  }, [user]);
+    if (activeUserId) loadAll(user);
+  }, [activeUserId]);
 
   const handleAuthenticate = async (account) => {
+    if (account.authProvider === "local") {
+      await apiFetch("/api/health");
+    }
+    if (account.authProvider === "supabase" && account.accessToken) {
+      const existing = await apiFetch("/api/cloud/profile", { accessToken: account.accessToken });
+      if (!existing?.profile) {
+        await apiFetch("/api/cloud/profile", {
+          method: "PUT",
+          accessToken: account.accessToken,
+          body: JSON.stringify({
+            display_name: account.name,
+            profile_json: {
+              candidate_email: account.email,
+              target_role: account.target_role || "Any Role",
+              target_location: account.target_location || "India & Worldwide / Remote",
+              india_priority: true,
+            },
+          }),
+        });
+      }
+    }
     setUser(account);
     setAuthModal(null);
-    if (account.authProvider === "supabase" && account.accessToken) {
-      await apiFetch("/api/cloud/profile", {
-        method: "PUT",
-        accessToken: account.accessToken,
-        body: JSON.stringify({
-          display_name: account.name,
-          profile_json: {
-            candidate_email: account.email,
-            target_role: account.target_role || "Any suitable role",
-            target_location: account.target_location || "Any location",
-          },
-        }),
-      });
-    }
-    await loadAll(account);
   };
 
   const handleLogout = async () => {
@@ -285,22 +316,14 @@ export default function App() {
     setInput("");
     try {
       if (user?.authProvider === "supabase" && activeConversationId) {
-        await apiFetch(`/api/cloud/conversations/${activeConversationId}/messages`, {
-          method: "POST",
-          body: JSON.stringify({ role: "user", content: text }),
-        });
-        const reply = await apiFetch("/api/chat", {
+        await apiFetch("/api/cloud/chat", {
           method: "POST",
           body: JSON.stringify({
+            conversation_id: activeConversationId,
             message: text,
             thinking_mode: thinkingMode,
             skill_slug: selectedSkill,
           }),
-        });
-        const assistantText = reply?.reply || reply?.assistant_message?.content || "Command processed.";
-        await apiFetch(`/api/cloud/conversations/${activeConversationId}/messages`, {
-          method: "POST",
-          body: JSON.stringify({ role: "assistant", content: assistantText }),
         });
       } else {
         await apiFetch("/api/chat", {
@@ -320,26 +343,78 @@ export default function App() {
     }
   };
 
-  // Durable Global Job Hunter execution
+  const handleImportRun = async (runId) => {
+    const imported = await apiFetch(`/api/jobs/import-run/${runId}`, { method: "POST" });
+    setJobNotice(`Imported ${imported.imported_count || 0} pre-written Apply + Referral pair(s) into Ready to send.`);
+    await loadAll();
+    return imported;
+  };
+
+  // Durable India-Priority + Global Job & Referral Hunter execution
   const handleRunGlobalJobHunter = async () => {
     const skillsList = (profileForm.skills_summary || "")
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
-    const snapshot = await apiFetch("/api/jobs/execute", {
+    const followedList = (profileForm.followed_companies || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const payload = {
+      target_role: profileForm.target_role || "Any Role",
+      target_location: profileForm.target_location || "India & Worldwide / Remote",
+      india_priority: profileForm.india_priority !== false,
+      followed_companies: followedList,
+      college: profileForm.college || "",
+      candidate_name: profileForm.candidate_name || user?.name || "Candidate",
+      candidate_email: profileForm.candidate_email || user?.email || "",
+      skills: skillsList,
+    };
+
+    if (user?.authProvider === "supabase") {
+      const snapshot = await apiFetch("/api/jobs/execute", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      setActiveRunSnapshot(snapshot);
+      const runId = snapshot.run?.id;
+      setJobNotice(`Started durable Job + Referral hunt (${runId?.slice(0, 8)}).`);
+      let latest = snapshot;
+      for (let i = 0; i < 45 && runId; i += 1) {
+        const st = latest?.run?.status;
+        if (st && !["queued", "running"].includes(st)) break;
+        await new Promise((r) => setTimeout(r, 1000));
+        latest = await apiFetch(`/api/agents/runs/${runId}`);
+        setActiveRunSnapshot(latest);
+      }
+      if (runId && ["waiting_approval", "completed", "partial"].includes(latest?.run?.status)) {
+        await handleImportRun(runId);
+      } else {
+        await loadAll();
+      }
+      return latest;
+    }
+
+    const localRes = await apiFetch("/api/jobs/local-execute", {
       method: "POST",
-      body: JSON.stringify({
-        target_role: profileForm.target_role || "Any suitable role",
-        target_location: profileForm.target_location || "Any location",
-        candidate_name: profileForm.candidate_name || user?.name || "Candidate",
-        candidate_email: profileForm.candidate_email || user?.email || "",
-        skills: skillsList,
-      }),
+      body: JSON.stringify(payload),
     });
-    setActiveRunSnapshot(snapshot);
-    setJobNotice(`Started durable Global Job Hunter run (${snapshot.run?.id?.slice(0, 8)}).`);
+    const stepsList = Object.entries(localRes.steps || {}).map(([stepKey, st]) => ({
+      step_key: stepKey,
+      status: st.status === "completed" ? "succeeded" : st.status,
+    }));
+    const doneSteps = stepsList.filter((s) => s.status === "succeeded").length;
+    setActiveRunSnapshot({
+      run: { id: "local-run", status: localRes.status || "waiting_approval", objective: localRes.objective },
+      steps: stepsList,
+      progress_percent: stepsList.length ? Math.round((100 * doneSteps) / stepsList.length) : 100,
+    });
+    setJobNotice(
+      `Discovered & prepared ${localRes.imported_count || (localRes.drafts || []).length} Apply + Referral pair(s) into Ready to send.`
+    );
     await loadAll();
-    return snapshot;
+    return localRes;
   };
 
   const handleCancelRun = async (runId) => {
@@ -559,53 +634,65 @@ export default function App() {
 
   const handleSaveProfile = async (e) => {
     e.preventDefault();
-    if (user?.authProvider === "supabase") {
-      await apiFetch("/api/cloud/profile", {
-        method: "PUT",
-        body: JSON.stringify({
-          display_name: profileForm.candidate_name,
-          profile_json: profileForm,
-        }),
-      });
-      setJobNotice("Profile saved to Supabase cloud.");
-    } else {
-      await apiFetch("/api/jobs/profile", { method: "PUT", body: JSON.stringify(profileForm) });
-      setJobNotice("Profile saved—matches and Hidden Radar updated.");
+    try {
+      if (user?.authProvider === "supabase") {
+        await apiFetch("/api/cloud/profile", {
+          method: "PUT",
+          body: JSON.stringify({
+            display_name: profileForm.candidate_name,
+            profile_json: profileForm,
+          }),
+        });
+        setJobNotice("Profile saved to Supabase cloud.");
+      } else {
+        await apiFetch("/api/jobs/profile", { method: "PUT", body: JSON.stringify(profileForm) });
+        setJobNotice("Profile saved—matches and Hidden Radar updated.");
+      }
+      await loadAll();
+    } catch (err) {
+      setApiError(err?.message || "Failed to save profile.");
     }
-    await loadAll();
   };
 
   const handleAddJob = async (e) => {
     e.preventDefault();
     if (!jobForm.company.trim() || !jobForm.title.trim()) return;
-    if (user?.authProvider === "supabase") {
-      const res = await apiFetch("/api/cloud/jobs", {
-        method: "POST",
-        body: JSON.stringify({
-          title: jobForm.title,
-          company: jobForm.company,
-          location: jobForm.location || "Any location",
-          status: "saved",
-          details: { source: jobForm.source, notes: jobForm.notes, sponsorship_note: jobForm.sponsorship_note },
-        }),
-      });
-      setJobNotice(`Saved ${res.job.title} at ${res.job.company} to cloud.`);
-      setJobForm((p) => ({ ...p, title: "", company: "", notes: "" }));
-    } else {
-      const res = await apiFetch("/api/jobs", { method: "POST", body: JSON.stringify(jobForm) });
-      if (res.duplicate) setJobNotice("This role is already in your drop.");
-      else {
-        setJobNotice(`Added ${res.job.title} at ${res.job.company} (${res.job.match_score}% match).`);
+    try {
+      if (user?.authProvider === "supabase") {
+        const res = await apiFetch("/api/cloud/jobs", {
+          method: "POST",
+          body: JSON.stringify({
+            title: jobForm.title,
+            company: jobForm.company,
+            location: jobForm.location || "India / Remote",
+            status: "saved",
+            details: { source: jobForm.source, notes: jobForm.notes, sponsorship_note: jobForm.sponsorship_note },
+          }),
+        });
+        setJobNotice(`Saved ${res.job.title} at ${res.job.company} to cloud.`);
         setJobForm((p) => ({ ...p, title: "", company: "", notes: "" }));
+      } else {
+        const res = await apiFetch("/api/jobs", { method: "POST", body: JSON.stringify(jobForm) });
+        if (res.duplicate) setJobNotice("This role is already in your drop.");
+        else {
+          setJobNotice(`Added ${res.job.title} at ${res.job.company} (${res.job.match_score}% match).`);
+          setJobForm((p) => ({ ...p, title: "", company: "", notes: "" }));
+        }
       }
+      await loadAll();
+    } catch (err) {
+      setApiError(err?.message || "Failed to add job.");
     }
-    await loadAll();
   };
 
   const handleJobStatus = async (jobId, status) => {
-    const endpoint = user?.authProvider === "supabase" ? `/api/cloud/jobs/${jobId}` : `/api/jobs/${jobId}`;
-    await apiFetch(endpoint, { method: "PATCH", body: JSON.stringify({ status }) });
-    await loadAll();
+    try {
+      const endpoint = user?.authProvider === "supabase" ? `/api/cloud/jobs/${jobId}` : `/api/jobs/${jobId}`;
+      await apiFetch(endpoint, { method: "PATCH", body: JSON.stringify({ status }) });
+      await loadAll();
+    } catch (err) {
+      setApiError(err?.message || "Failed to update job status.");
+    }
   };
 
   const handleApplyWithMe = async (jobId, markApplied = false) => {
@@ -639,8 +726,12 @@ export default function App() {
   };
 
   const handleReferralStatus = async (refId, status) => {
-    await apiFetch(`/api/jobs/referrals/${refId}`, { method: "PATCH", body: JSON.stringify({ status }) });
-    await loadAll();
+    try {
+      await apiFetch(`/api/jobs/referrals/${refId}`, { method: "PATCH", body: JSON.stringify({ status }) });
+      await loadAll();
+    } catch (err) {
+      setApiError(err?.message || "Failed to update referral status.");
+    }
   };
 
   const openMailtoDraft = (to, subject, body) => {
@@ -653,24 +744,127 @@ export default function App() {
     window.open(base + encodeURIComponent(q), "_blank", "noopener,noreferrer");
   };
 
+  const handleBuildDraftPair = async (job, findReferrers = true) => {
+    try {
+      const res = await apiFetch("/api/jobs/draft-pair", {
+        method: "POST",
+        body: JSON.stringify({
+          title: job.title,
+          company: job.company,
+          location: job.location || "India / Remote",
+          source_url: job.source_url || "",
+          snippet: job.notes || "",
+          candidate_name: profileForm.candidate_name || user?.name || "",
+          candidate_email: profileForm.candidate_email || user?.email || "",
+          skills: (profileForm.skills_summary || "")
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
+          college: profileForm.college || "",
+          find_referrers: findReferrers,
+        }),
+      });
+      const updatedDetails = {
+        ...(job.details || {}),
+        application_email: res.application_email,
+        referral_leads: res.referral_leads,
+        referral_drafts: res.referral_drafts,
+      };
+      if (user?.authProvider === "supabase") {
+        await apiFetch(`/api/cloud/jobs/${job.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ status: "ready_to_send", details: updatedDetails }),
+        });
+      } else {
+        await apiFetch("/api/jobs/local-save-pair", {
+          method: "POST",
+          body: JSON.stringify({ job_id: Number(job.id), details: updatedDetails }),
+        });
+      }
+      setJobNotice(`Prepared resume-grounded Apply + Referral pair for ${job.title} at ${job.company}.`);
+      await loadAll();
+      return res;
+    } catch (err) {
+      setApiError(err?.message || "Could not prepare Apply + Referral pair.");
+      return null;
+    }
+  };
+
+  const handleReadySendEmail = async (payload) => {
+    try {
+      const res = await apiFetch("/api/jobs/ready-send", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      setJobNotice(
+        res.sent
+          ? `Sent (${res.status}) to ${res.to_email}.`
+          : res.detail || "Opened compose link / copied outreach note."
+      );
+      await loadAll();
+      return res;
+    } catch (err) {
+      setApiError(err?.message || "Failed to send email.");
+      return null;
+    }
+  };
+
+  const handleAddMemory = async (payload) => {
+    try {
+      if (user?.authProvider === "supabase") {
+        await apiFetch("/api/cloud/memory", {
+          method: "POST",
+          body: JSON.stringify({
+            category: payload.category || "general",
+            memory_key: payload.key_name,
+            memory_value: payload.value,
+          }),
+        });
+      } else {
+        await apiFetch("/api/memory", { method: "POST", body: JSON.stringify(payload) });
+      }
+      await loadAll();
+    } catch (err) {
+      setApiError(err?.message || "Failed to save memory.");
+    }
+  };
+
+  const handleDeleteMemory = async (id) => {
+    try {
+      const endpoint = user?.authProvider === "supabase" ? `/api/cloud/memory/${id}` : `/api/memory/${id}`;
+      await apiFetch(endpoint, { method: "DELETE" });
+      await loadAll();
+    } catch (err) {
+      setApiError(err?.message || "Failed to delete memory.");
+    }
+  };
+
   const handleFileUpload = async (file, markResume, target = "files") => {
     if (!file) return;
-    const fd = new FormData();
-    fd.append("file", file);
-    fd.append("doc_type", markResume ? "resume" : "context");
-    fd.append("is_resume", markResume ? "true" : "false");
-    const endpoint = user?.authProvider === "supabase" ? "/api/cloud/files/upload" : "/api/files/upload";
-    const res = await apiFetch(endpoint, { method: "POST", body: fd });
-    const msg = `Uploaded '${res.document.filename}'.`;
-    if (target === "chat") setChatNotice(msg);
-    else setFileNotice(msg);
-    await loadAll();
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("doc_type", markResume ? "resume" : "context");
+      fd.append("is_resume", markResume ? "true" : "false");
+      const endpoint = user?.authProvider === "supabase" ? "/api/cloud/files/upload" : "/api/files/upload";
+      const res = await apiFetch(endpoint, { method: "POST", body: fd });
+      const msg = `Uploaded '${res.document.filename}'.`;
+      if (target === "chat") setChatNotice(msg);
+      else setFileNotice(msg);
+      await loadAll();
+    } catch (err) {
+      setApiError(err?.message || "File upload failed.");
+    }
   };
 
   const handleDeleteDoc = async (id) => {
-    const endpoint = user?.authProvider === "supabase" ? `/api/cloud/files/${id}` : `/api/files/${id}`;
-    await apiFetch(endpoint, { method: "DELETE" });
-    await loadAll();
+    try {
+      const endpoint = user?.authProvider === "supabase" ? `/api/cloud/files/${id}` : `/api/files/${id}`;
+      await apiFetch(endpoint, { method: "DELETE" });
+      await loadAll();
+    } catch (err) {
+      setApiError(err?.message || "Failed to delete file.");
+    }
   };
 
   if (!user) {
@@ -705,6 +899,11 @@ export default function App() {
       onRunGlobalJobHunter={handleRunGlobalJobHunter}
       onCancelRun={handleCancelRun}
       onRecoverRun={handleRecoverRun}
+      onImportRun={handleImportRun}
+      onBuildDraftPair={handleBuildDraftPair}
+      onReadySendEmail={handleReadySendEmail}
+      onAddMemory={handleAddMemory}
+      onDeleteMemory={handleDeleteMemory}
       messages={messages}
       skills={skills}
       knowledge={knowledge}
