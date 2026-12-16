@@ -134,6 +134,17 @@ class CloudDataStore:
             raise RuntimeError(f"Cloud insert did not return a row for {table}")
         return result.data[0]
 
+    def update_owned(self, table: str, user_id: str, row_id: str, values: Dict[str, Any]) -> dict:
+        """Update one row only when it belongs to the authenticated user."""
+        self._check_table(table)
+        result = (
+            self.admin.table(table).update(values)
+            .eq("user_id", user_id).eq("id", row_id).execute()
+        )
+        if not result.data:
+            raise LookupError(f"Owned {table} record was not found")
+        return result.data[0]
+
     def upsert_profile(self, user_id: str, values: Dict[str, Any]) -> dict:
         result = self.admin.table("profiles").upsert(
             {**values, "user_id": user_id}, on_conflict="user_id"
