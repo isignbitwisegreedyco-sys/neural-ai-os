@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import os
 from typing import Any, Dict
+from io import BytesIO
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -63,6 +64,11 @@ from agents.self_evolve import (
 from database import SCREENSHOTS_DIR, get_db, init_db, rows_to_dicts, utc_now
 from agents.task_planner import build_job_search_plan, plan_to_dict
 from integrations.hopin_public import fetch_market_report, HopinSourceError
+from cloud_storage import (
+    CloudQuotaExceeded,
+    CloudStorageNotConfigured,
+    create_cloud_services,
+)
 
 app = FastAPI(
     title="Personal Autonomous AI Agent — Neural OS API",
@@ -303,6 +309,143 @@ def post_apply_evolution(evo_id: int) -> Dict[str, Any]:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+
+
+# ---------- Cloud-only File Storage API ----------
+
+_cloud_services = None
+
+
+def _cloud_runtime():
+    global _cloud_services
+    if _cloud_services is None:
+        try:
+            _cloud_services = create_cloud_services()
+        except CloudStorageNotConfigured as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+    return _cloud_services
+
+
+def _cloud_user(authorization: str | None) -> Dict[str, Any]:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Supabase sign-in is required")
+    token = authorization.split(" ", 1)[1].strip()
+    try:
+        return _cloud_runtime().data.authenticate(token)
+    except Exception:
+        raise HTTPException(status_code=401, detail="Invalid or expired cloud session")
+
+
+def _extract_uploaded_text(filename: str, content: bytes) -> str:
+    """Extract supported document text in memory; never writes the upload to disk."""
+    lower = filename.lower()
+    try:
+        if lower.endswith(".pdf"):
+            from pypdf import PdfReader
+            reader = PdfReader(BytesIO(content))
+            return "\n\n".join((page.extract_text() or "").strip() for page in reader.pages)[:80000]
+        if lower.endswith(".docx"):
+            import docx
+            document = docx.Document(BytesIO(content))
+            return "\n".join(p.text.strip() for p in document.paragraphs if p.text.strip())[:80000]
+        if lower.endswith((".txt", ".md", ".csv", ".json", ".py", ".js", ".jsx", ".html", ".css")):
+            return content[:120000].decode("utf-8", errors="replace")[:80000]
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not parse uploaded document: {exc}")
+    return ""
+
+
+@app.get("/api/cloud/status")
+def cloud_storage_status() -> Dict[str, Any]:
+    try:
+        services = _cloud_runtime()
+        return {
+            "configured": True,
+            "database": "Supabase",
+            "object_storage": "Cloudflare R2",
+            "persistent_user_data_location": "cloud",
+            "local_persistent_user_storage": False,
+            "max_upload_bytes": services.config.max_upload_bytes,
+            "per_user_storage_bytes": services.config.per_user_storage_bytes,
+            "total_storage_budget_bytes": services.config.total_storage_budget_bytes,
+        }
+    except HTTPException as exc:
+        return {
+            "configured": False,
+            "persistent_user_data_location": "not_configured",
+            "local_persistent_user_storage": False,
+            "detail": exc.detail,
+        }
+
+
+@app.get("/api/cloud/files")
+def cloud_list_files(authorization: str | None = Header(default=None)) -> Dict[str, Any]:
+    user = _cloud_user(authorization)
+    return {"documents": _cloud_runtime().list_documents(user["id"])}
+
+
+@app.post("/api/cloud/files/upload")
+async def cloud_upload_file(
+    file: UploadFile = File(...),
+    doc_type: str = Form("context"),
+    is_resume: bool = Form(False),
+    authorization: str | None = Header(default=None),
+) -> Dict[str, Any]:
+    user = _cloud_user(authorization)
+    services = _cloud_runtime()
+    content = await file.read(services.config.max_upload_bytes + 1)
+    if len(content) > services.config.max_upload_bytes:
+        raise HTTPException(status_code=413, detail="Upload exceeds configured file limit")
+    filename = file.filename or "upload.bin"
+    extracted = _extract_uploaded_text(filename, content)
+    is_candidate_resume = is_resume or "resume" in filename.lower() or "cv" in filename.lower()
+    try:
+        document = services.upload_document(
+            user_id=user["id"],
+            filename=filename,
+            content=content,
+            content_type=file.content_type or "application/octet-stream",
+            document_type=doc_type,
+            is_resume=is_candidate_resume,
+            extracted_text=extracted,
+        )
+        return {"document": document, "storage": "cloud"}
+    except CloudQuotaExceeded as exc:
+        raise HTTPException(status_code=413, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Cloud upload failed: {exc}")
+
+
+@app.get("/api/cloud/files/{document_id}/download")
+def cloud_download_file(
+    document_id: str,
+    authorization: str | None = Header(default=None),
+) -> Dict[str, Any]:
+    user = _cloud_user(authorization)
+    services = _cloud_runtime()
+    document = services.data.get_owned("documents", user["id"], document_id)
+    if not document:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return {
+        "download_url": services.objects.create_download_url(document["object_key"]),
+        "expires_in_seconds": 300,
+    }
+
+
+@app.delete("/api/cloud/files/{document_id}")
+def cloud_delete_file(
+    document_id: str,
+    authorization: str | None = Header(default=None),
+) -> Dict[str, Any]:
+    user = _cloud_user(authorization)
+    deleted = _cloud_runtime().delete_document(user["id"], document_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return {"deleted": True, "storage": "cloud"}
 
 
 # ---------- File Upload & Pasted Context Endpoints ----------
