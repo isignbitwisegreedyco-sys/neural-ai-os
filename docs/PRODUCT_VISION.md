@@ -4,14 +4,14 @@
 
 Neural AI OS is a real, persistent, local-first personal AI operating system. It is not a demo, trial, mock dashboard, or chatbot-only project. It combines a personal assistant, user profile, private knowledge and file storage, a planner, a coordinated multi-agent runtime, and authorized tools in one product.
 
-The product must be usable without a paid AI API, paid software subscription, paid hosting account, or proprietary cloud service. The default deployment is a complete local installation controlled by its user. All optional network, synchronization, and hosted features must have free/open-source self-hostable implementations and must not be required for the core product.
+The product must be usable without a paid AI API, paid software subscription, paid hosting account, or proprietary cloud service. The default deployment is cloud-first: persistent user data must be stored in a remote cloud database and object store, never on the user's local disk. The core product must use free-tier cloud services within strict quotas, with no paid plan or billing account required. The product must fail safely when free quotas are reached rather than incur charges. A provider-independent storage interface and export path are mandatory because third-party free tiers can change.
 
 ## Zero-cost policy
 
 - No paid API keys are required for core features.
 - No paid model provider is the default or a silent fallback.
 - Prefer open-source software and locally run models through Ollama or another replaceable local inference runtime.
-- Keep the core usable offline after installation for tasks that do not require the internet.
+- The application requires an internet connection for account access and persistent user data because storage is remote. Local AI inference may run on the user's device, but it must not persist user files, memories, conversations, or task records to local disk.
 - Web research and external integrations naturally require network access and may be limited by the source website.
 - Do not promise unlimited free compute, storage, bandwidth, model inference, or public hosting. Electricity, internet access, hardware, and optional domain/hosting costs are outside the software's control.
 - Never make a paid service look mandatory. Clearly label any optional service and provide a local/self-hosted alternative where practical.
@@ -37,12 +37,12 @@ The product must be usable without a paid AI API, paid software subscription, pa
 
 ### 3. Personal storage and knowledge
 
-- Local-first document and file library with metadata, tags, search, and previews.
+- Cloud-hosted document and file library with metadata, tags, search, and previews; persistent user files must never be stored on local disk.
 - Store notes, extracted knowledge, reusable skills, task outputs, and application records.
-- Import user-selected files and explicitly authorized folders only.
+- Upload user-selected files to remote object storage. Do not silently index or persist local folders; any optional local file access must be explicitly authorized and streamed for processing without retaining a local copy.
 - Provide backup, restore, export, and deletion workflows.
 - Encrypt sensitive data at rest where supported and keep secrets out of prompts, logs, and browser-visible state.
-- Design storage behind an interface so local disk/SQLite can later be complemented by user-owned self-hosted storage.
+- Design storage behind provider interfaces. Cloud database and object storage are the system of record; local disk may be used only for ephemeral cache/temporary processing and must be cleaned up, never as persistent user-data storage.
 
 ### 4. Planner and multi-agent execution engine
 
@@ -96,18 +96,18 @@ Job search is global by default and must never hard-code Dubai, India, or anothe
 
 ## Concurrency and synchronization
 
-- First deliver reliable concurrent execution on one local machine.
+- Deliver reliable concurrent execution with task state persisted to the remote database.
 - Use bounded asynchronous workers and dependency-aware scheduling; do not spawn unlimited agents.
-- Persist tasks, events, and results in a durable local database.
+- Persist tasks, events, profile data, memories, and results in the remote cloud database; store binary files in remote object storage.
 - Keep a single source of truth for each task and use stable IDs, timestamps, and conflict-aware updates.
-- Later support multiple devices through an authenticated, encrypted, user-controlled sync service.
+- Support multiple devices through authenticated, encrypted access to the same cloud account and data store.
 - Provide a self-hostable sync server as the zero-subscription path. Do not claim that a free third-party host guarantees permanent availability or unlimited resources.
-- Make sync opt-in, explain what leaves the device, and allow users to keep sensitive files local.
+- Explain cloud data flows, encrypt sensitive data in transit and where practical at rest, and provide user-controlled export and deletion. No persistent local copy of user data.
 
 ## Architecture principles
 
 - Local-first modular monolith initially; split into services only when scale or isolation justifies it.
-- React/Vite frontend; Python/FastAPI backend; SQLite initially; local model runtime; Playwright for permitted browser automation.
+- React/Vite frontend; Python/FastAPI backend; hosted PostgreSQL-compatible database and object storage on free tiers; local model runtime as an optional inference engine; Playwright for permitted browser automation.
 - Introduce a persistent scheduler and event system before adding large numbers of agents.
 - Use typed contracts and registered tools. Never execute arbitrary model-generated shell/Python as an agent action without a constrained, reviewed sandbox.
 - Keep model providers, storage backends, browser tools, and integrations replaceable.
@@ -128,7 +128,7 @@ A feature is complete only when:
 ## Build order
 
 1. Audit existing code and remove misleading demo/success behavior.
-2. Stabilize configuration, local setup, profile, storage, backup, and memory.
+2. Stabilize configuration, cloud account, profile, remote storage, backup/export, and memory.
 3. Implement durable task/run/step records and event streaming.
 4. Implement the bounded concurrent DAG scheduler and cancellation/recovery.
 5. Connect the assistant's objective parser to the planner and specialist registry.
