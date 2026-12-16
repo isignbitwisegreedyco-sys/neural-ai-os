@@ -42,6 +42,7 @@ personal-ai-agent/
 ├── docs/
 │   ├── ARCHITECTURE.md        # Cloud-first topology, security and API contract
 │   ├── CLOUD_STORAGE_SETUP.md # Supabase + R2 setup and free-quota safeguards
+│   ├── MULTI_AGENT_RUNTIME.md # Specialist registry and bounded DAG execution
 │   ├── PRODUCT_VISION.md      # Non-negotiable product requirements
 │   ├── PERMISSIONS.md         # 4-level autonomy matrix & security guarantees
 │   └── ROADMAP.md             # 8-phase incremental build checklist
@@ -69,7 +70,7 @@ personal-ai-agent/
 
 ## Quick Start (macOS)
 
-The existing local development workflow is retained temporarily for legacy UI/backend development. It is not the final cloud-only deployment. Configure Supabase and R2 using [Cloud Storage Setup](docs/CLOUD_STORAGE_SETUP.md) before testing the new authenticated cloud file endpoints. The full profile, memory, task, job, and knowledge migration is still pending.
+The existing local development workflow is retained temporarily for legacy UI/backend development. It is not the final cloud-only deployment. Configure Supabase and R2 using [Cloud Storage Setup](docs/CLOUD_STORAGE_SETUP.md) before testing the new authenticated cloud file endpoints. The full profile, memory, task, job, and knowledge migration is still pending. The specialist registry and first bounded executor are documented in [Multi-Agent Runtime](docs/MULTI_AGENT_RUNTIME.md); only research, public-page browsing, and read-only diagnostics are executable in this first milestone.
 
 Open two terminal tabs inside `personal-ai-agent/`:
 
