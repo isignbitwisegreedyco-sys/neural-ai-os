@@ -112,8 +112,8 @@ def plan_to_dict(plan: TaskPlan) -> Dict[str, Any]:
 
 
 def build_job_search_plan(
-    target_role: str,
-    target_location: str,
+    target_role: str = "Any suitable role",
+    target_location: str = "Any location",
     include_hopin_market_intel: bool = False,
 ) -> TaskPlan:
     """Build a safe research-first DAG; all outbound actions remain approval-gated."""
@@ -144,7 +144,7 @@ def build_job_search_plan(
         PlanStep("score_fit", "Score role fit and hard eligibility against resume evidence",
                  "job_hunter", "jobs.score_fit", 1,
                  ("load_candidate", "normalize_dedupe", *market_dependencies),
-                 {"target_role": target_role, "target_location": target_location}),
+                 {"target_role": target_role, "target_location": target_location, "geography_scope": "global", "location_is_user_configured": True}),
         PlanStep("company_research", "Research shortlisted companies and role context",
                  "research_agent", "company.research", 1, ("score_fit",)),
         PlanStep("referral_research", "Find evidence-backed referral paths",
@@ -162,7 +162,7 @@ def build_job_search_plan(
                  "job_hunter", "applications.verify_track", 1, ("submit_approved",)),
     ])
     plan = TaskPlan(
-        objective=f"Find and prepare suitable {target_role} opportunities in {target_location}",
+        objective=f"Find and prepare suitable {target_role} opportunities across {target_location}",
         steps=steps,
         max_concurrency=3,
     )
