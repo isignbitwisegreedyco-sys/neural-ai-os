@@ -9,6 +9,7 @@ import {
   FileText,
   Globe,
   Home,
+  KeyRound,
   LogOut,
   Mail,
   MapPin,
@@ -32,6 +33,12 @@ const NAV_ITEMS = [
   { id: "radar", label: "Hidden Radar", icon: Radar },
   { id: "tracker", label: "Applications", icon: Briefcase },
   { id: "profile", label: "Profile & CV", icon: User },
+];
+
+const LLM_MODES = [
+  { id: "auto", label: "Auto" },
+  { id: "ollama", label: "Llama" },
+  { id: "gemini", label: "Gemini" },
 ];
 
 export default function WorkspaceApp({
@@ -73,6 +80,10 @@ export default function WorkspaceApp({
   sending,
   handleSend,
   chatNotice,
+  llmMode = "auto",
+  hasGeminiKey = false,
+  onChangeLlmMode,
+  onSaveGeminiKey,
   handleFileUpload,
   handleDeleteDoc,
   fileNotice,
@@ -93,11 +104,19 @@ export default function WorkspaceApp({
   const [tab, setTab] = useState("home");
   const [showAddJob, setShowAddJob] = useState(false);
   const [radarMode, setRadarMode] = useState("xray");
+  const [showKeyBox, setShowKeyBox] = useState(false);
+  const [geminiKeyInput, setGeminiKeyInput] = useState("");
   const chatFileRef = useRef(null);
-  const chatEndRef = useRef(null);
+  const chatScrollRef = useRef(null);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }, []);
+
+  useEffect(() => {
+    if (chatScrollRef.current) {
+      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+    }
   }, [messages, sending]);
 
   const activeJobs = (jobData.jobs || []).filter((j) => j.status !== "skipped");
@@ -130,7 +149,7 @@ export default function WorkspaceApp({
                 <span className="font-bold text-sm tracking-tight">NeuralJobs</span>
                 <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  {isCloudDemo ? "Live Web" : "Local Llama 3.2"}
+                  {isCloudDemo ? "Live Web" : llmMode === "gemini" ? "Gemini API" : llmMode === "ollama" ? "Llama 3.2" : "Llama · Gemini"}
                 </span>
               </div>
               <div className="text-[11px] text-stone-500 hidden sm:block">
@@ -513,24 +532,87 @@ export default function WorkspaceApp({
 
             {/* Right: Clean WhatsApp-Style Live Chat Panel (5 cols) */}
             <aside className="lg:col-span-5 lg:sticky lg:top-22 surface-card rounded-3xl overflow-hidden flex flex-col h-[74vh]">
-              <div className="px-4 py-3.5 border-b border-stone-100 flex items-center justify-between bg-white">
-                <div className="flex items-center gap-2.5">
-                  <div className="h-8 w-8 rounded-full bg-[#111111] text-white flex items-center justify-center font-bold text-xs">
+              <div className="px-4 py-3 border-b border-stone-100 flex items-center justify-between gap-2 bg-white">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="h-8 w-8 rounded-full bg-[#111111] text-white flex items-center justify-center font-bold text-xs shrink-0">
                     N
                   </div>
-                  <div>
-                    <div className="text-xs font-bold">NeuralJobs Copilot</div>
-                    <div className="text-[11px] text-emerald-600 font-medium">
-                      {sending ? "typing..." : isCloudDemo ? "online" : "online · Llama 3.2"}
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold truncate">NeuralJobs Copilot</div>
+                    <div className="text-[11px] text-emerald-600 font-medium truncate">
+                      {sending
+                        ? "typing..."
+                        : isCloudDemo
+                        ? "online"
+                        : llmMode === "gemini"
+                        ? "online · Gemini API"
+                        : llmMode === "ollama"
+                        ? "online · Llama 3.2"
+                        : "online · Auto (Llama → Gemini)"}
                     </div>
                   </div>
                 </div>
-                <span className="text-[11px] text-stone-400">
-                  {activeResume ? activeResume.filename : "No CV yet"}
-                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center p-0.5 rounded-full bg-stone-100 border border-stone-200">
+                    {LLM_MODES.map((m) => {
+                      const active = llmMode === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => onChangeLlmMode?.(m.id)}
+                          className={`px-2.5 py-1 rounded-full text-[10px] font-semibold transition ${
+                            active ? "bg-[#111111] text-white shadow-2xs" : "text-stone-600 hover:text-[#111111]"
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowKeyBox((v) => !v)}
+                    title={hasGeminiKey ? "Gemini API key saved (click to update)" : "Add Gemini API key"}
+                    className={`p-1.5 rounded-full border transition ${
+                      hasGeminiKey
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                        : "bg-stone-50 border-stone-200 text-stone-500 hover:text-[#111111]"
+                    }`}
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#f7f7f5]">
+              {showKeyBox && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!geminiKeyInput.trim()) return;
+                    onSaveGeminiKey?.(geminiKeyInput);
+                    setGeminiKeyInput("");
+                    setShowKeyBox(false);
+                  }}
+                  className="px-4 py-2.5 border-b border-stone-100 bg-stone-50 flex items-center gap-2"
+                >
+                  <input
+                    type="password"
+                    value={geminiKeyInput}
+                    onChange={(e) => setGeminiKeyInput(e.target.value)}
+                    placeholder="Paste GEMINI_API_KEY..."
+                    className="flex-1 px-3 py-1.5 rounded-xl bg-white border border-stone-200 focus:border-[#111111] focus:outline-none text-xs"
+                  />
+                  <button
+                    type="submit"
+                    className="px-3 py-1.5 rounded-xl bg-[#111111] text-white text-xs font-semibold hover:bg-stone-800 transition"
+                  >
+                    Save
+                  </button>
+                </form>
+              )}
+
+              <div ref={chatScrollRef} className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#f7f7f5]">
                 {messages.map((msg) => {
                   const isUser = msg.role === "user";
                   return (
@@ -560,7 +642,7 @@ export default function WorkspaceApp({
                     </div>
                   </div>
                 )}
-                <div ref={chatEndRef} />
+
               </div>
 
               {chatNotice && (
