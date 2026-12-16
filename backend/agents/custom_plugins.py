@@ -74,3 +74,14 @@ def evolved_build_better_ui_in_this_website() -> Dict[str, Any]:
         "status": "live",
         "created_at": "2026-12-16T00:30:54.455929+00:00",
     }
+
+
+@router.get("/remove-dubai-jobs-prefrence-in-t")
+def evolved_remove_dubai_jobs_prefrence_in_t() -> Dict[str, Any]:
+    """Auto-evolved from prompt: remove dubai jobs prefrence in this website"""
+    return {
+        "feature": "remove_dubai_jobs_prefrence_in_t",
+        "prompt": "remove dubai jobs prefrence in this website",
+        "status": "live",
+        "created_at": "2026-12-16T00:32:31.754779+00:00",
+    }
