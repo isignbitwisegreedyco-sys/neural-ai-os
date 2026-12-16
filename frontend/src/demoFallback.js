@@ -1,7 +1,7 @@
 // Client-side interactive demo engine for GitHub Pages / static cloud hosting.
 // Automatically activates only when no local FastAPI backend is reachable.
 
-const STORAGE_KEY = "neural_ai_os_demo_state_v1";
+const STORAGE_KEY = "neural_ai_os_demo_state_v2";
 
 function defaultState() {
   const now = new Date().toISOString();
@@ -11,7 +11,7 @@ function defaultState() {
       candidate_email: "",
       target_role: "Any Role",
       target_location: "Worldwide / Remote",
-      skills_summary: "",
+      skills_summary: "Product Strategy, React, Python, AI Workflows, Analytics",
       salary: "Negotiable",
       work_authorization: "Open to local, remote, or visa-sponsored roles",
       availability: "Immediate",
@@ -20,48 +20,87 @@ function defaultState() {
       {
         id: 1,
         role: "assistant",
-        agent_name: "Neural AI OS (Live Cloud Demo)",
+        agent_name: "Neural Copilot",
         content:
-          "Welcome to Neural AI OS — commercial, global, and open to any person, any role, anywhere.\n\nYou're viewing the live interactive web demo. Try editing your Global Candidate Profile in Job Hunter, launching Hidden Jobs Radar searches, drafting Apply-with-Me emails or Warm Referrals, or uploading/pasting your resume. Run the local FastAPI backend on your machine to unlock full Playwright browser automation and local Ollama LLM reasoning.",
+          "Hey! Welcome to Neural AI OS — your futuristic global career copilot.\n\nScroll Job Reels like Instagram, chat with me like WhatsApp, and hunt hidden jobs or auto-fill applications like Chrome. Drop your resume or ask me anything!",
         created_at: now,
       },
     ],
     jobs: [
       {
         id: 1,
-        title: "Product Operations Analyst",
+        title: "AI Product & Operations Specialist",
         company: "Stripe",
         location: "Remote (Global)",
         source: "LinkedIn Post (Hidden)",
-        sponsorship_note: "Remote / Global hiring",
-        match_score: 94,
-        match_reasons: "Open to any role matching your profile | Matches global / remote-friendly location preference",
+        sponsorship_note: "Remote worldwide · Visa support",
+        match_score: 96,
+        match_reasons: "Hiring manager posted 2h ago · Top 5 applicant window · Matches global remote preference",
         status: "discovered",
-        notes: "Hiring manager posted directly on LinkedIn — apply early.",
+        notes: "Direct hiring manager post on LinkedIn asking for concise resume + portfolio.",
         created_at: now,
       },
       {
         id: 2,
-        title: "Full-Stack Software Engineer",
+        title: "Frontend & Design Systems Engineer",
         company: "Linear",
-        location: "Worldwide / Remote",
+        location: "Worldwide / Async Remote",
         source: "X / Twitter Post (Hidden)",
-        sponsorship_note: "Async remote worldwide",
-        match_score: 91,
-        match_reasons: "Open to any role matching your profile | Direct founder/team post",
+        sponsorship_note: "Global async team · High equity",
+        match_score: 94,
+        match_reasons: "Founder/Lead direct post · High craft UI/UX match · Zero recruiter middlemen",
         status: "discovered",
-        notes: "Direct engineering lead post with fast review.",
+        notes: "Looking for product-minded builders obsessed with animations, speed, and polish.",
+        created_at: now,
+      },
+      {
+        id: 3,
+        title: "Full-Stack AI Experience Engineer",
+        company: "Vercel",
+        location: "Remote · Americas / Europe / APAC",
+        source: "Direct Company Careers",
+        sponsorship_note: "Global remote · Competitive base",
+        match_score: 92,
+        match_reasons: "Direct ATS listing · Aligns with React, Python, and AI agent workflows",
+        status: "discovered",
+        notes: "Build next-generation AI developer experiences and interactive web surfaces.",
+        created_at: now,
+      },
+      {
+        id: 4,
+        title: "Associate Solutions Consultant",
+        company: "Notion",
+        location: "Hybrid / Remote (Global Hubs)",
+        source: "LinkedIn Post (Hidden)",
+        sponsorship_note: "Relocation & sponsorship available",
+        match_score: 91,
+        match_reasons: "Warm referral active (#referral) · Great fit for client-facing technical problem solvers",
+        status: "discovered",
+        notes: "Partner with fast-growing teams to design custom AI workspaces and workflows.",
+        created_at: now,
+      },
+      {
+        id: 5,
+        title: "Growth & Data Strategy Analyst",
+        company: "Figma",
+        location: "Remote / London / San Francisco / Singapore",
+        source: "X / Twitter Post (Hidden)",
+        sponsorship_note: "Global hub flexibility",
+        match_score: 89,
+        match_reasons: "Early-bird social post · Open to analytical and cross-functional backgrounds",
+        status: "discovered",
+        notes: "Drive global product adoption insights and partner directly with product leadership.",
         created_at: now,
       },
     ],
     referrals: [],
     documents: [],
     memory: [
-      { id: 1, category: "system", key_name: "Deployment Mode", value: "Live Cloud Demo (connect local FastAPI for Playwright + Ollama)" },
-      { id: 2, category: "jobs", key_name: "Global Reach", value: "Any Role · Worldwide / Remote" },
+      { id: 1, category: "system", key_name: "Experience Mode", value: "Insta Job Reels · WhatsApp Copilot · Chrome Omni-Browser" },
+      { id: 2, category: "jobs", key_name: "Global Reach", value: "Any Person · Any Role · Worldwide / Remote" },
     ],
     logs: [
-      { id: 1, agent_name: "Neural AI OS", action: "Boot", details: "Live commercial web demo initialized", created_at: now },
+      { id: 1, agent_name: "Neural AI OS", action: "Boot", details: "Futuristic Career OS initialized cleanly", created_at: now },
     ],
     evolutions: [],
     autonomy_mode: "assistant",
@@ -106,16 +145,16 @@ function buildRadar(profile, documents) {
         id: "linkedin_hidden",
         platform: "LinkedIn Posts",
         badge: "First 5 Applicants",
-        label: "Hiring Managers Posting Directly (LinkedIn)",
-        why: "Skip 500+ applicant job boards — find hiring managers asking candidates to DM or email directly.",
+        label: "Hiring Managers Posting Directly",
+        why: "Skip 500+ applicant job boards — find managers asking candidates to DM or email directly.",
         query: `site:linkedin.com/posts ${roleQ} ${locQ} ("hiring" OR "send your resume" OR "DM me")`,
       },
       {
         id: "x_hidden",
         platform: "X / Twitter",
-        badge: "Startup & Tech Hidden",
+        badge: "Startup Hidden",
         label: "Founders & Leads Hiring on X",
-        why: "Fast-moving teams often tweet roles days before listing them on portals.",
+        why: "Fast-moving startups tweet roles days before listing them on job portals.",
         query: `site:x.com ${roleQ} ${locQ} ("we're hiring" OR "hiring a" OR "looking for a")`,
       },
       {
@@ -123,15 +162,15 @@ function buildRadar(profile, documents) {
         platform: "LinkedIn Referrals",
         badge: "Warm Referral",
         label: "Employees Offering #Referral",
-        why: "Reach employees actively offering to refer candidates into their team.",
+        why: "Connect directly with insiders actively referring candidates onto their team.",
         query: `site:linkedin.com/posts ${roleQ} ${locQ} ("happy to refer" OR "#referral" OR "referring for")`,
       },
       {
         id: "ats_direct",
         platform: "Direct ATS",
         badge: "Zero Middlemen",
-        label: "Direct Company Career Portals (Greenhouse / Lever / Ashby)",
-        why: "Apply straight on the company's official ATS without third-party recruiters.",
+        label: "Direct Company Portals (Greenhouse / Lever / Ashby)",
+        why: "Apply straight on the company's official ATS with zero third-party spam.",
         query: `(site:boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.ashbyhq.com) ${roleQ} ${locQ}`,
       },
     ],
@@ -163,9 +202,7 @@ export async function handleDemoApi(path, options = {}) {
     };
   }
 
-  if (path === "/api/messages") {
-    return { messages: state.messages };
-  }
+  if (path === "/api/messages") return { messages: state.messages };
 
   if (path === "/api/chat" && method === "POST") {
     const userMsg = (body.message || "").trim();
@@ -176,11 +213,17 @@ export async function handleDemoApi(path, options = {}) {
       content: userMsg,
       created_at: now,
     });
-    const reply = `Received in Live Cloud Demo: "${userMsg}".\n\nActive Global Profile: ${state.profile.target_role || "Any Role"} · ${state.profile.target_location || "Worldwide / Remote"}.\nYou can switch to Job Hunter to edit your profile, run Hidden Jobs Radar queries, or draft tailored Apply-with-Me emails and Warm Referrals. For local Ollama LLM + Playwright browser execution, run the FastAPI backend locally.`;
+    const lower = userMsg.toLowerCase();
+    let reply = `Got it! Based on your Global Profile (${state.profile.target_role || "Any Role"} · ${state.profile.target_location || "Worldwide / Remote"}), I've matched ${state.jobs.filter((j) => j.status !== "skipped").length} active drops in your Job Reels feed.\n\nTap any reel card to launch Apply-with-Me or request a Warm Referral—or open the Chrome Omni-Browser tab to scan live Hidden Jobs from LinkedIn, X, and direct ATS portals.`;
+    if (lower.includes("resume") || lower.includes("cv")) {
+      reply = `You currently have ${state.documents.length} file(s) in your Vault. Click the paperclip icon right here in chat to drop your PDF/DOCX resume, or paste your bio in Studio & Vault—I'll tailor every email and referral draft around it automatically.`;
+    } else if (lower.includes("referral")) {
+      reply = `Warm referrals boost interview rates by skipping automated queues. Open any job in Job Reels and tap "Referral" to draft a sharp 3-line message to an employee posting #referral.`;
+    }
     state.messages.push({
       id: Date.now() + 1,
       role: "assistant",
-      agent_name: "Neural AI OS",
+      agent_name: "Neural Copilot",
       content: reply,
       created_at: now,
     });
@@ -204,10 +247,10 @@ export async function handleDemoApi(path, options = {}) {
       title: body.title || "Untitled Role",
       company: body.company || "Company",
       location: body.location || state.profile.target_location || "Worldwide / Remote",
-      source: body.source || "Direct Company Careers",
+      source: body.source || "LinkedIn Post (Hidden)",
       sponsorship_note: body.sponsorship_note || "Open to local or remote",
-      match_score: 92,
-      match_reasons: "Matches your global candidate profile and target preferences",
+      match_score: 93,
+      match_reasons: "Matches your global candidate profile · Early-bird opportunity",
       status: "discovered",
       notes: body.notes || "",
       created_at: now,
@@ -223,13 +266,8 @@ export async function handleDemoApi(path, options = {}) {
     return { profile: state.profile };
   }
 
-  if (path === "/api/jobs/hidden-radar") {
-    return buildRadar(state.profile, state.documents);
-  }
-
-  if (path === "/api/jobs/referrals" && method === "GET") {
-    return { referrals: state.referrals };
-  }
+  if (path === "/api/jobs/hidden-radar") return buildRadar(state.profile, state.documents);
+  if (path === "/api/jobs/referrals" && method === "GET") return { referrals: state.referrals };
 
   const applyMatch = path.match(/^\/api\/jobs\/(\d+)\/apply-draft$/);
   if (applyMatch && method === "POST") {
@@ -293,12 +331,35 @@ export async function handleDemoApi(path, options = {}) {
     return { job };
   }
 
+  if (path === "/api/browser/browse" && method === "POST") {
+    return {
+      url: body.url || "httpbin.org/forms/post",
+      page_title: `Preview Inspector — ${body.url || "Application Form"}`,
+      engine: "Cloud Demo Inspector",
+      summary: "Detected standard job application fields below. Click Auto-Fill from Profile to test Level 2 safe preview.",
+      fields: [
+        { selector: "input[name='full_name']", label: "Full Name", name: "full_name", type: "text", placeholder: "Your Name" },
+        { selector: "input[name='email']", label: "Email Address", name: "email", type: "email", placeholder: "you@example.com" },
+        { selector: "input[name='location']", label: "Preferred Location", name: "location", type: "text", placeholder: "Worldwide / Remote" },
+        { selector: "textarea[name='note']", label: "Availability & Note", name: "note", type: "textarea", placeholder: "Immediate availability" },
+      ],
+    };
+  }
+
+  if (path === "/api/browser/fill-form" && method === "POST") {
+    const filled = Object.keys(body.field_values || {}).filter((k) => body.field_values[k]);
+    return {
+      submitted: Boolean(body.submit && body.confirm_level3),
+      filled_fields: filled,
+    };
+  }
+
   if (path === "/api/permissions") {
     return {
       autonomy_mode: state.autonomy_mode,
       levels: [
-        { level: 1, name: "Read & Analyze", policy: "Automatic (read-only search, scoring, and resume parsing)" },
-        { level: 2, name: "Draft & Preview", policy: "Safe preview (form auto-fill preview, email & referral drafts)" },
+        { level: 1, name: "Read & Analyze", policy: "Automatic — search, relevance scoring, and resume parsing" },
+        { level: 2, name: "Draft & Preview", policy: "Safe preview — form auto-fill preview, email & referral drafts" },
         { level: 3, name: "External Action", policy: "Explicit approval required before sending emails or submitting forms" },
         { level: 4, name: "Restricted", policy: "Never fills passwords, payment info, or bypasses CAPTCHA/MFA" },
       ],
@@ -311,27 +372,35 @@ export async function handleDemoApi(path, options = {}) {
     return { autonomy_mode: state.autonomy_mode };
   }
 
-  if (path === "/api/memory" && method === "GET") {
-    return { memory: state.memory };
-  }
-
+  if (path === "/api/memory" && method === "GET") return { memory: state.memory };
   if (path === "/api/memory" && method === "POST") {
     const item = { id: Date.now(), ...body };
     state.memory.unshift(item);
     saveState(state);
     return { memory: item };
   }
-
   const memDelMatch = path.match(/^\/api\/memory\/(\d+)$/);
   if (memDelMatch && method === "DELETE") {
-    const id = Number(memDelMatch[1]);
-    state.memory = state.memory.filter((m) => m.id !== id);
+    state.memory = state.memory.filter((m) => m.id !== Number(memDelMatch[1]));
     saveState(state);
     return { ok: true };
   }
 
   if (path === "/api/logs") return { logs: state.logs };
   if (path === "/api/files" && method === "GET") return { documents: state.documents };
+
+  if (path === "/api/files/upload" && method === "POST") {
+    const file = options.body?.get?.("file");
+    const doc = {
+      id: Date.now(),
+      filename: file?.name || "Uploaded_Resume.pdf",
+      char_count: file?.size || 2400,
+      is_resume: options.body?.get?.("is_resume") === "true",
+    };
+    state.documents.unshift(doc);
+    saveState(state);
+    return { document: doc };
+  }
 
   if (path === "/api/files/context" && method === "POST") {
     const doc = {
@@ -347,8 +416,7 @@ export async function handleDemoApi(path, options = {}) {
 
   const fileDelMatch = path.match(/^\/api\/files\/(\d+)$/);
   if (fileDelMatch && method === "DELETE") {
-    const id = Number(fileDelMatch[1]);
-    state.documents = state.documents.filter((d) => d.id !== id);
+    state.documents = state.documents.filter((d) => d.id !== Number(fileDelMatch[1]));
     saveState(state);
     return { ok: true };
   }
@@ -360,15 +428,14 @@ export async function handleDemoApi(path, options = {}) {
     return {
       health_score: 100,
       checks: [
-        { name: "Frontend Live UI", status: "pass", detail: "Running on static cloud host (GitHub Pages Demo Mode)" },
-        { name: "Global Job Hunter Engine", status: "pass", detail: "Commercial mode active — Any Role · Worldwide / Remote" },
-        { name: "Local Backend Connector", status: "warn", detail: "Connect local FastAPI (port 8000) for Playwright & Ollama LLM" },
+        { name: "Spatial UI Engine", status: "pass", detail: "Running in Live Cloud Demo Mode" },
+        { name: "Global Career Engine", status: "pass", detail: "Commercial mode — Any Role · Worldwide / Remote" },
+        { name: "Local Neural Brain (Ollama)", status: "warn", detail: "Run local FastAPI backend on port 8000 to connect Llama 3.2 + Playwright" },
       ],
-      recent_commits: ["Live Cloud Demo — clone repo to enable local Git auto-rollback & hot-reload"],
+      recent_commits: ["Live Cloud Demo — clone repo for local Git auto-rollback & hot-reload"],
     };
   }
 
   if (path === "/api/evolve/list") return { evolutions: state.evolutions };
-
   return { ok: true };
 }
