@@ -209,7 +209,7 @@ class EvolvePromptRequest(BaseModel):
 
 
 class LlmSettingsRequest(BaseModel):
-    llm_mode: str = Field(default="auto", pattern="^(auto|ollama|gemini)$")
+    llm_mode: str = Field(default="ollama", pattern="^(auto|ollama|gemini)$")
     ollama_model: str = Field(default="", max_length=120)
     gemini_model: str = Field(default="", max_length=120)
     gemini_api_key: str = Field(default="", max_length=300)
@@ -748,8 +748,8 @@ def update_llm_settings(payload: LlmSettingsRequest) -> Dict[str, Any]:
 # ---------- Planned Job Agent & Public Market Intelligence ----------
 
 class JobPlanPreviewRequest(BaseModel):
-    target_role: str = Field(default="Associate Consultant", min_length=2, max_length=160)
-    target_location: str = Field(default="Dubai, UAE", min_length=2, max_length=160)
+    target_role: str = Field(default="Any suitable role", min_length=2, max_length=160)
+    target_location: str = Field(default="Any location", min_length=2, max_length=160)
     include_hopin_market_intel: bool = False
 
 
