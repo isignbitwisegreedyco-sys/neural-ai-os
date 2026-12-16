@@ -58,5 +58,31 @@ class CloudStorageTests(unittest.TestCase):
             CloudDataStore._check_table("auth.users")
 
 
+    def test_update_owned_scopes_update_to_user_and_record(self):
+        from cloud_storage import CloudDataStore
+
+        class Query:
+            def __init__(self):
+                self.filters = []
+                self.updated = None
+            def update(self, values):
+                self.updated = values
+                return self
+            def eq(self, key, value):
+                self.filters.append((key, value))
+                return self
+            def execute(self):
+                return type("Response", (), {"data": [{"id": "row-1", "user_id": "user-1"}]})()
+
+        query = Query()
+        fake_admin = type("Admin", (), {"table": lambda self, name: query})()
+        store = object.__new__(CloudDataStore)
+        store.admin = fake_admin
+        row = store.update_owned("task_runs", "user-1", "row-1", {"status": "completed"})
+        self.assertEqual(row["id"], "row-1")
+        self.assertEqual(query.filters, [("user_id", "user-1"), ("id", "row-1")])
+        self.assertEqual(query.updated, {"status": "completed"})
+
+
 if __name__ == "__main__":
     unittest.main()
