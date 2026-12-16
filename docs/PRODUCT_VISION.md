@@ -2,7 +2,7 @@
 
 ## Product definition
 
-Neural AI OS is a real, persistent, local-first personal AI operating system. It is not a demo, trial, mock dashboard, or chatbot-only project. It combines a personal assistant, user profile, private knowledge and file storage, a planner, a coordinated multi-agent runtime, and authorized tools in one product.
+Neural AI OS is a real, persistent, cloud-first personal AI operating system. It is not a demo, trial, mock dashboard, or chatbot-only project. It combines a personal assistant, user profile, private knowledge and file storage, a planner, a coordinated multi-agent runtime, and authorized tools in one product.
 
 The product must be usable without a paid AI API, paid software subscription, paid hosting account, or proprietary cloud service. The default deployment is cloud-first: persistent user data must be stored in a remote cloud database and object store, never on the user's local disk. The core product must use free-tier cloud services within strict quotas, with no paid plan or billing account required. The product must fail safely when free quotas are reached rather than incur charges. A provider-independent storage interface and export path are mandatory because third-party free tiers can change.
 
@@ -106,7 +106,7 @@ Job search is global by default and must never hard-code Dubai, India, or anothe
 
 ## Architecture principles
 
-- Local-first modular monolith initially; split into services only when scale or isolation justifies it.
+- Cloud-first modular monolith initially; split into services only when scale or isolation justifies it.
 - React/Vite frontend; Python/FastAPI backend; hosted PostgreSQL-compatible database and object storage on free tiers; local model runtime as an optional inference engine; Playwright for permitted browser automation.
 - Introduce a persistent scheduler and event system before adding large numbers of agents.
 - Use typed contracts and registered tools. Never execute arbitrary model-generated shell/Python as an agent action without a constrained, reviewed sandbox.
