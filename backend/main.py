@@ -8,7 +8,7 @@ import re
 from typing import Any, Dict, List, Optional
 from io import BytesIO
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
@@ -81,6 +81,8 @@ from cloud_storage import (
     CloudStorageNotConfigured,
     create_cloud_data_store,
     create_cloud_services,
+    reset_request_access_token,
+    set_request_access_token,
 )
 
 app = FastAPI(
@@ -89,21 +91,54 @@ app = FastAPI(
     description="Self-Evolving Local AI Assistant with File Context, Playwright Browser Automation, and Auto-Heal Diagnostics.",
 )
 
+_ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("ALLOWED_ORIGINS", "*").split(",")
+    if origin.strip()
+] or ["*"]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_ALLOWED_ORIGINS,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def _cloud_token_context_middleware(request: Request, call_next):
+    ctx_tok = set_request_access_token(None)
+    try:
+        return await call_next(request)
+    finally:
+        reset_request_access_token(ctx_tok)
+
+
 # Mount hot-pluggable self-evolved features router
 app.include_router(custom_plugins.router)
 
 
+def _is_cloud_configured() -> bool:
+    return bool(os.getenv("SUPABASE_URL", "").strip())
+
+
+def _require_local_mode_only() -> None:
+    if _is_cloud_configured():
+        raise HTTPException(
+            status_code=403,
+            detail="Local SQLite and filesystem endpoints are disabled in public cloud mode.",
+        )
+
+
+def _should_run_inline_serverless(wait_for_completion: bool = False) -> bool:
+    return bool(wait_for_completion or os.getenv("VERCEL") == "1")
+
+
 @app.on_event("startup")
 def on_startup() -> None:
-    init_db()
+    if not _is_cloud_configured():
+        init_db()
 
 
 # ---------- Request Models ----------
@@ -242,6 +277,13 @@ class LlmSettingsRequest(BaseModel):
 
 @app.get("/api/health")
 def health_check() -> Dict[str, Any]:
+    if _is_cloud_configured():
+        return {
+            "status": "online",
+            "mode": "cloud",
+            "phase": "Neural OS v0.3 — Public Cloud Ready",
+            "database": "supabase (cloud)",
+        }
     with get_db() as conn:
         msg_count = conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
         task_count = conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
@@ -250,6 +292,7 @@ def health_check() -> Dict[str, Any]:
         evo_count = conn.execute("SELECT COUNT(*) FROM evolutions").fetchone()[0]
     return {
         "status": "online",
+        "mode": "local",
         "phase": "Neural OS v0.3 — Self-Evolving & Auto-Heal Ready",
         "autonomy_mode": get_autonomy_mode(),
         "database": "sqlite (connected)",
@@ -265,6 +308,7 @@ def health_check() -> Dict[str, Any]:
 
 @app.get("/api/messages")
 def get_messages() -> Dict[str, Any]:
+    _require_local_mode_only()
     with get_db() as conn:
         rows = conn.execute("SELECT * FROM messages ORDER BY id ASC").fetchall()
     return {"messages": rows_to_dicts(rows)}
@@ -272,6 +316,7 @@ def get_messages() -> Dict[str, Any]:
 
 @app.post("/api/chat")
 async def post_chat(payload: ChatRequest) -> Dict[str, Any]:
+    _require_local_mode_only()
     return await handle_user_command(
         payload.message,
         thinking_mode=payload.thinking_mode,
@@ -281,6 +326,7 @@ async def post_chat(payload: ChatRequest) -> Dict[str, Any]:
 
 @app.get("/api/tasks")
 def get_tasks() -> Dict[str, Any]:
+    _require_local_mode_only()
     with get_db() as conn:
         rows = conn.execute("SELECT * FROM tasks ORDER BY id DESC LIMIT 50").fetchall()
     return {"tasks": rows_to_dicts(rows)}
@@ -294,10 +340,12 @@ def get_agents() -> Dict[str, Any]:
 class AgentPlanExecuteRequest(BaseModel):
     plan: Dict[str, Any]
     approved_steps: List[str] = Field(default_factory=list)
+    wait_for_completion: bool = False
 
 
 class AgentRunRecoverRequest(BaseModel):
     approved_steps: List[str] = Field(default_factory=list)
+    wait_for_completion: bool = False
 
 
 _cloud_data_store = None
@@ -317,9 +365,13 @@ def _get_cloud_data_store():
 def _authenticated_cloud_data(authorization: str):
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(status_code=401, detail="A Supabase bearer token is required")
+    token = authorization.split(" ", 1)[1].strip()
     data = _get_cloud_data_store()
     try:
-        user = data.authenticate(authorization.split(" ", 1)[1].strip())
+        user = data.authenticate(token)
+        if isinstance(user, dict):
+            user.setdefault("access_token", token)
+            set_request_access_token(user.get("access_token"))
         return data, user
     except PermissionError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
@@ -419,6 +471,9 @@ async def start_durable_agent_run(
     runner = _get_durable_runner(data)
     try:
         snapshot = await runner.start_run(user["id"], payload.plan, approved_steps=payload.approved_steps)
+        if _should_run_inline_serverless(payload.wait_for_completion):
+            await runner.wait_for_run(snapshot["run"]["id"], timeout=50.0)
+            snapshot = runner.get_run_snapshot(user["id"], snapshot["run"]["id"])
         return {**snapshot, "persistence": "supabase"}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -499,6 +554,9 @@ async def recover_durable_agent_run(
     runner = _get_durable_runner(data)
     try:
         snapshot = await runner.recover_run(user["id"], run_id, approved_steps=payload.approved_steps)
+        if _should_run_inline_serverless(payload.wait_for_completion):
+            await runner.wait_for_run(run_id, timeout=50.0)
+            snapshot = runner.get_run_snapshot(user["id"], run_id)
         return {**snapshot, "persistence": "supabase"}
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
@@ -507,10 +565,6 @@ async def recover_durable_agent_run(
 
 
 # ---------- Neural Self-Evolution & Auto-Heal Endpoints ----------
-
-
-def _is_cloud_configured() -> bool:
-    return bool(os.getenv("SUPABASE_URL", "").strip())
 
 
 def _require_local_or_cloud_auth(authorization: Any, allow_in_cloud: bool = True) -> None:
@@ -526,6 +580,7 @@ def _require_local_or_cloud_auth(authorization: Any, allow_in_cloud: bool = True
 
 @app.get("/api/evolve/diagnostics")
 def get_diagnostics() -> Dict[str, Any]:
+    _require_local_mode_only()
     return run_diagnostics()
 
 
@@ -583,7 +638,11 @@ def _cloud_user(authorization: Optional[str]) -> Dict[str, Any]:
         raise HTTPException(status_code=401, detail="Supabase sign-in is required")
     token = authorization.split(" ", 1)[1].strip()
     try:
-        return _cloud_runtime().data.authenticate(token)
+        user = _cloud_runtime().data.authenticate(token)
+        if isinstance(user, dict):
+            user.setdefault("access_token", token)
+            set_request_access_token(user.get("access_token"))
+        return user
     except Exception:
         raise HTTPException(status_code=401, detail="Invalid or expired cloud session")
 
@@ -611,10 +670,15 @@ def _extract_uploaded_text(filename: str, content: bytes) -> str:
 def cloud_storage_status() -> Dict[str, Any]:
     try:
         services = _cloud_runtime()
+        obj_label = (
+            "Supabase Storage"
+            if services.config.storage_provider == "supabase"
+            else "Cloudflare R2"
+        )
         return {
             "configured": True,
             "database": "Supabase",
-            "object_storage": "Cloudflare R2",
+            "object_storage": obj_label,
             "persistent_user_data_location": "cloud",
             "local_persistent_user_storage": False,
             "max_upload_bytes": services.config.max_upload_bytes,
@@ -633,7 +697,7 @@ def cloud_storage_status() -> Dict[str, Any]:
 @app.get("/api/cloud/files")
 def cloud_list_files(authorization: Optional[str] = Header(default=None)) -> Dict[str, Any]:
     user = _cloud_user(authorization)
-    return {"documents": _cloud_runtime().list_documents(user["id"])}
+    return {"documents": _cloud_runtime().list_documents(user["id"], access_token=user.get("access_token"))}
 
 
 @app.post("/api/cloud/files/upload")
@@ -660,6 +724,7 @@ async def cloud_upload_file(
             document_type=doc_type,
             is_resume=is_candidate_resume,
             extracted_text=extracted,
+            access_token=user.get("access_token"),
         )
         return {"document": document, "storage": "cloud"}
     except CloudQuotaExceeded as exc:
@@ -677,11 +742,12 @@ def cloud_download_file(
 ) -> Dict[str, Any]:
     user = _cloud_user(authorization)
     services = _cloud_runtime()
-    document = services.data.get_owned("documents", user["id"], document_id)
+    token = user.get("access_token")
+    document = services.data.get_owned("documents", user["id"], document_id, access_token=token)
     if not document:
         raise HTTPException(status_code=404, detail="Document not found")
     return {
-        "download_url": services.objects.create_download_url(document["object_key"]),
+        "download_url": services.objects.create_download_url(document["object_key"], access_token=token),
         "expires_in_seconds": 300,
     }
 
@@ -692,7 +758,7 @@ def cloud_delete_file(
     authorization: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:
     user = _cloud_user(authorization)
-    deleted = _cloud_runtime().delete_document(user["id"], document_id)
+    deleted = _cloud_runtime().delete_document(user["id"], document_id, access_token=user.get("access_token"))
     if not deleted:
         raise HTTPException(status_code=404, detail="Document not found")
     return {"deleted": True, "storage": "cloud"}
@@ -953,6 +1019,7 @@ def cloud_delete_knowledge(
 
 @app.get("/api/files")
 def get_files() -> Dict[str, Any]:
+    _require_local_mode_only()
     return {"documents": list_documents()}
 
 
@@ -962,6 +1029,7 @@ async def upload_file(
     doc_type: str = Form("context"),
     is_resume: bool = Form(False),
 ) -> Dict[str, Any]:
+    _require_local_mode_only()
     content = await file.read()
     if len(content) > 15 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="File too large (max 15 MB).")
@@ -976,6 +1044,7 @@ async def upload_file(
 
 @app.post("/api/files/context")
 def paste_context(payload: ContextPasteRequest) -> Dict[str, Any]:
+    _require_local_mode_only()
     doc = save_pasted_context(
         title=payload.title,
         content=payload.content,
@@ -986,6 +1055,7 @@ def paste_context(payload: ContextPasteRequest) -> Dict[str, Any]:
 
 @app.delete("/api/files/{doc_id}")
 def remove_file(doc_id: int) -> Dict[str, Any]:
+    _require_local_mode_only()
     if not delete_document(doc_id):
         raise HTTPException(status_code=404, detail="Document not found")
     return {"deleted": True, "id": doc_id}
@@ -996,11 +1066,13 @@ def remove_file(doc_id: int) -> Dict[str, Any]:
 
 @app.get("/api/local-files/folders")
 def get_authorized_folders() -> Dict[str, Any]:
+    _require_local_mode_only()
     return {"folders": list_authorized_folders()}
 
 
 @app.post("/api/local-files/folders")
 def authorize_folder(payload: AuthorizeFolderRequest) -> Dict[str, Any]:
+    _require_local_mode_only()
     try:
         folder = add_authorized_folder(payload.folder_path, payload.label)
         return {"folder": folder}
@@ -1010,6 +1082,7 @@ def authorize_folder(payload: AuthorizeFolderRequest) -> Dict[str, Any]:
 
 @app.delete("/api/local-files/folders/{folder_id}")
 def revoke_folder(folder_id: int) -> Dict[str, Any]:
+    _require_local_mode_only()
     if not remove_authorized_folder(folder_id):
         raise HTTPException(status_code=404, detail="Authorized folder not found")
     return {"revoked": True, "id": folder_id}
@@ -1017,6 +1090,7 @@ def revoke_folder(folder_id: int) -> Dict[str, Any]:
 
 @app.get("/api/local-files/browse")
 def browse_local(path: str = Query(..., min_length=1)) -> Dict[str, Any]:
+    _require_local_mode_only()
     try:
         return browse_local_folder(path)
     except PermissionError as exc:
@@ -1027,6 +1101,7 @@ def browse_local(path: str = Query(..., min_length=1)) -> Dict[str, Any]:
 
 @app.post("/api/local-files/read")
 def read_local(payload: ReadLocalFileRequest) -> Dict[str, Any]:
+    _require_local_mode_only()
     try:
         return read_local_file(payload.file_path, payload.ingest_to_context)
     except PermissionError as exc:
@@ -1042,19 +1117,24 @@ def read_local(payload: ReadLocalFileRequest) -> Dict[str, Any]:
 
 @app.get("/api/browser/sessions")
 def get_browser_sessions() -> Dict[str, Any]:
+    _require_local_mode_only()
     return {"sessions": list_browser_sessions()}
 
 
 @app.post("/api/browser/browse")
-async def browser_browse(payload: BrowseRequest) -> Dict[str, Any]:
+async def browser_browse(payload: BrowseRequest, authorization: str = Header(default="")) -> Dict[str, Any]:
+    _require_local_or_cloud_auth(authorization)
     try:
         return await browse_webpage(payload.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Browser error: {exc}")
 
 
 @app.post("/api/browser/fill-form")
-async def browser_fill_form(payload: FillFormRequest) -> Dict[str, Any]:
+async def browser_fill_form(payload: FillFormRequest, authorization: str = Header(default="")) -> Dict[str, Any]:
+    _require_local_or_cloud_auth(authorization)
     try:
         return await fill_form_on_webpage(
             raw_url=payload.url,
@@ -1070,6 +1150,7 @@ async def browser_fill_form(payload: FillFormRequest) -> Dict[str, Any]:
 
 @app.get("/api/browser/screenshot/{filename}")
 def get_browser_screenshot(filename: str) -> FileResponse:
+    _require_local_mode_only()
     safe = os.path.basename(filename)
     full_path = os.path.join(SCREENSHOTS_DIR, safe)
     if not os.path.isfile(full_path):
@@ -1078,7 +1159,8 @@ def get_browser_screenshot(filename: str) -> FileResponse:
 
 
 @app.post("/api/browser/search")
-def api_web_search(payload: WebSearchRequest) -> Dict[str, Any]:
+def api_web_search(payload: WebSearchRequest, authorization: str = Header(default="")) -> Dict[str, Any]:
+    _require_local_or_cloud_auth(authorization)
     try:
         return web_search(payload.query, payload.max_results)
     except ValueError as exc:
@@ -1086,13 +1168,15 @@ def api_web_search(payload: WebSearchRequest) -> Dict[str, Any]:
 
 
 @app.post("/api/browser/ask")
-def api_ask_page(payload: AskPageRequest) -> Dict[str, Any]:
+def api_ask_page(payload: AskPageRequest, authorization: str = Header(default="")) -> Dict[str, Any]:
+    _require_local_or_cloud_auth(authorization)
     prompt = f"Based on the webpage ({payload.url}), answer: {payload.question}"
     llm_res, provider = _query_neural_brain(
         prompt,
         skill_slug="comet-web-researcher",
         thinking_mode="fast",
         extra_context=payload.page_text[:10000],
+        include_local_context=not _is_cloud_configured(),
     )
     if llm_res:
         _, clean = _split_thinking_block(llm_res["reply"])
@@ -1109,11 +1193,13 @@ def api_ask_page(payload: AskPageRequest) -> Dict[str, Any]:
 
 @app.get("/api/skills")
 def api_list_skills() -> Dict[str, Any]:
+    _require_local_mode_only()
     return {"skills": list_skills()}
 
 
 @app.post("/api/skills")
 def api_create_skill(payload: SkillCreateRequest) -> Dict[str, Any]:
+    _require_local_mode_only()
     return {
         "skill": create_skill(
             name=payload.name,
@@ -1127,6 +1213,7 @@ def api_create_skill(payload: SkillCreateRequest) -> Dict[str, Any]:
 
 @app.patch("/api/skills/{skill_id}/toggle")
 def api_toggle_skill(skill_id: int) -> Dict[str, Any]:
+    _require_local_mode_only()
     try:
         return {"skill": toggle_skill(skill_id)}
     except LookupError as exc:
@@ -1135,6 +1222,7 @@ def api_toggle_skill(skill_id: int) -> Dict[str, Any]:
 
 @app.delete("/api/skills/{skill_id}")
 def api_delete_skill(skill_id: int) -> Dict[str, Any]:
+    _require_local_mode_only()
     if not delete_skill(skill_id):
         raise HTTPException(status_code=404, detail="Custom skill not found or built-in skill cannot be deleted")
     return {"deleted": True, "id": skill_id}
@@ -1142,11 +1230,13 @@ def api_delete_skill(skill_id: int) -> Dict[str, Any]:
 
 @app.get("/api/knowledge")
 def api_list_knowledge() -> Dict[str, Any]:
+    _require_local_mode_only()
     return {"knowledge": list_knowledge()}
 
 
 @app.post("/api/knowledge/learn")
 def api_learn_knowledge(payload: LearnRequest) -> Dict[str, Any]:
+    _require_local_mode_only()
     return learn_from_content(
         title=payload.title,
         content=payload.content,
@@ -1158,6 +1248,7 @@ def api_learn_knowledge(payload: LearnRequest) -> Dict[str, Any]:
 
 @app.delete("/api/knowledge/{item_id}")
 def api_delete_knowledge(item_id: int) -> Dict[str, Any]:
+    _require_local_mode_only()
     if not delete_knowledge(item_id):
         raise HTTPException(status_code=404, detail="Knowledge item not found")
     return {"deleted": True, "id": item_id}
@@ -1183,16 +1274,19 @@ def api_code_run(payload: CodeRunRequest, authorization: str = Header(default=""
 
 @app.get("/api/jobs")
 def get_jobs() -> Dict[str, Any]:
+    _require_local_mode_only()
     return {"profile": get_job_profile(), "jobs": list_jobs()}
 
 
 @app.put("/api/jobs/profile")
 def put_job_profile(payload: JobProfileUpdateRequest) -> Dict[str, Any]:
+    _require_local_mode_only()
     return {"profile": update_job_profile(payload.model_dump())}
 
 
 @app.post("/api/jobs")
 def create_job(payload: JobCreateRequest) -> Dict[str, Any]:
+    _require_local_mode_only()
     return add_job(
         title=payload.title,
         company=payload.company,
@@ -1205,6 +1299,7 @@ def create_job(payload: JobCreateRequest) -> Dict[str, Any]:
 
 @app.get("/api/jobs/hidden-radar")
 def api_hidden_radar(authorization: str = Header(default="")) -> Dict[str, Any]:
+    _require_local_or_cloud_auth(authorization)
     auth_header = authorization if isinstance(authorization, str) else ""
     if auth_header.lower().startswith("bearer "):
         data, user = _authenticated_cloud_data(auth_header)
@@ -1215,12 +1310,14 @@ def api_hidden_radar(authorization: str = Header(default="")) -> Dict[str, Any]:
 
 @app.get("/api/jobs/referrals")
 def api_list_referrals(authorization: str = Header(default="")) -> Dict[str, Any]:
+    _require_local_mode_only()
     _require_local_or_cloud_auth(authorization)
     return {"referrals": list_referrals()}
 
 
 @app.patch("/api/jobs/referrals/{ref_id}")
 def api_patch_referral(ref_id: int, payload: ReferralStatusRequest) -> Dict[str, Any]:
+    _require_local_mode_only()
     try:
         return {"referral": update_referral_status(ref_id, payload.status)}
     except LookupError as exc:
@@ -1231,6 +1328,7 @@ def api_patch_referral(ref_id: int, payload: ReferralStatusRequest) -> Dict[str,
 
 @app.post("/api/jobs/{job_id}/apply-draft")
 def api_apply_draft(job_id: int, payload: ApplyDraftRequest) -> Dict[str, Any]:
+    _require_local_mode_only()
     try:
         return {"draft": generate_apply_draft(job_id, payload.recipient_email, payload.mark_applied)}
     except LookupError as exc:
@@ -1239,6 +1337,7 @@ def api_apply_draft(job_id: int, payload: ApplyDraftRequest) -> Dict[str, Any]:
 
 @app.post("/api/jobs/{job_id}/referral-draft")
 def api_referral_draft(job_id: int, payload: ReferralDraftRequest) -> Dict[str, Any]:
+    _require_local_mode_only()
     try:
         return {
             "referral": generate_referral_draft(
@@ -1251,6 +1350,7 @@ def api_referral_draft(job_id: int, payload: ReferralDraftRequest) -> Dict[str, 
 
 @app.patch("/api/jobs/{job_id}")
 def patch_job(job_id: int, payload: JobStatusRequest) -> Dict[str, Any]:
+    _require_local_mode_only()
     try:
         updated = update_job_status(job_id, payload.status, payload.notes)
         return {"job": updated}
@@ -1265,6 +1365,7 @@ def patch_job(job_id: int, payload: JobStatusRequest) -> Dict[str, Any]:
 
 @app.get("/api/permissions")
 def get_permissions() -> Dict[str, Any]:
+    _require_local_mode_only()
     return {
         "autonomy_mode": get_autonomy_mode(),
         "levels": PERMISSION_LEVELS,
@@ -1273,6 +1374,7 @@ def get_permissions() -> Dict[str, Any]:
 
 @app.patch("/api/permissions/mode")
 def update_mode(payload: ModeUpdateRequest) -> Dict[str, Any]:
+    _require_local_mode_only()
     mode = payload.mode.strip().lower()
     if mode not in {"assistant", "autonomous"}:
         raise HTTPException(status_code=400, detail="Mode must be 'assistant' or 'autonomous'")
@@ -1297,6 +1399,7 @@ def update_mode(payload: ModeUpdateRequest) -> Dict[str, Any]:
 
 @app.get("/api/memory")
 def get_memory() -> Dict[str, Any]:
+    _require_local_mode_only()
     with get_db() as conn:
         rows = conn.execute("SELECT * FROM memory_entries ORDER BY category, id").fetchall()
     return {"memory": rows_to_dicts(rows)}
@@ -1304,6 +1407,7 @@ def get_memory() -> Dict[str, Any]:
 
 @app.post("/api/memory")
 def create_memory(payload: MemoryCreateRequest) -> Dict[str, Any]:
+    _require_local_mode_only()
     now = utc_now()
     with get_db() as conn:
         conn.execute(
@@ -1332,6 +1436,7 @@ def create_memory(payload: MemoryCreateRequest) -> Dict[str, Any]:
 
 @app.delete("/api/memory/{memory_id}")
 def delete_memory(memory_id: int) -> Dict[str, Any]:
+    _require_local_mode_only()
     now = utc_now()
     with get_db() as conn:
         existing = conn.execute("SELECT * FROM memory_entries WHERE id = ?", (memory_id,)).fetchone()
@@ -1353,6 +1458,7 @@ def delete_memory(memory_id: int) -> Dict[str, Any]:
 
 @app.get("/api/logs")
 def get_logs() -> Dict[str, Any]:
+    _require_local_mode_only()
     with get_db() as conn:
         rows = conn.execute("SELECT * FROM activity_logs ORDER BY id DESC LIMIT 100").fetchall()
     return {"logs": rows_to_dicts(rows)}
@@ -1360,6 +1466,7 @@ def get_logs() -> Dict[str, Any]:
 
 @app.get("/api/settings")
 def get_settings(authorization: str = Header(default="")) -> Dict[str, Any]:
+    _require_local_mode_only()
     _require_local_or_cloud_auth(authorization)
     with get_db() as conn:
         rows = conn.execute("SELECT key, value, updated_at FROM settings ORDER BY key").fetchall()
@@ -1372,6 +1479,7 @@ def get_settings(authorization: str = Header(default="")) -> Dict[str, Any]:
 
 @app.post("/api/settings/llm")
 def update_llm_settings(payload: LlmSettingsRequest, authorization: str = Header(default="")) -> Dict[str, Any]:
+    _require_local_mode_only()
     _require_local_or_cloud_auth(authorization)
     now = utc_now()
     updates = {"llm_mode": payload.llm_mode.strip().lower()}
@@ -1421,6 +1529,7 @@ class JobPlanExecuteRequest(BaseModel):
     offline_mode: bool = False
     max_results: int = Field(default=8, ge=1, le=20)
     approved_steps: List[str] = Field(default_factory=list)
+    wait_for_completion: bool = False
 
 
 class DraftPairRequest(BaseModel):
@@ -1458,6 +1567,7 @@ class CloudChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=8000)
     thinking_mode: str = Field(default="deep", pattern="^(fast|deep)$")
     skill_slug: str = Field(default="", max_length=80)
+    gemini_api_key: str = Field(default="", max_length=300)
 
 
 def _split_csv_list(raw: Any) -> List[str]:
@@ -1561,12 +1671,16 @@ async def execute_global_job_hunter(
         elif step["step_id"] in {"market_research", "company_research", "referral_research"} and payload.offline_mode:
             step["inputs"]["offline_mode"] = True
     snapshot = await runner.start_run(user["id"], plan_dict, approved_steps=payload.approved_steps)
+    if _should_run_inline_serverless(payload.wait_for_completion):
+        await runner.wait_for_run(snapshot["run"]["id"], timeout=50.0)
+        snapshot = runner.get_run_snapshot(user["id"], snapshot["run"]["id"])
     return {**snapshot, "execution_started": True, "persistence": "supabase"}
 
 
 @app.post("/api/jobs/local-execute")
 async def execute_local_job_hunter(payload: JobPlanExecuteRequest) -> Dict[str, Any]:
     """Execute the India-priority & global Job + Referral workflow locally and persist results in SQLite."""
+    _require_local_mode_only()
     prof = get_job_profile()
     resume = _get_active_resume()
     resume_text = payload.resume_text.strip() or str(resume.get("extracted_text") or "")
@@ -1665,6 +1779,7 @@ class LocalSavePairRequest(BaseModel):
 @app.post("/api/jobs/local-save-pair")
 def local_save_job_pair(payload: LocalSavePairRequest) -> Dict[str, Any]:
     """Persist refreshed Apply + Referral drafts into SQLite for local-mode jobs."""
+    _require_local_mode_only()
     now = utc_now()
     with get_db() as conn:
         existing = conn.execute("SELECT * FROM job_applications WHERE id = ?", (payload.job_id,)).fetchone()
@@ -1736,6 +1851,7 @@ def generate_stateless_draft_pair(
     authorization: str = Header(default=""),
 ) -> Dict[str, Any]:
     """Generate resume-grounded apply email + referral drafts for any job (works with cloud UUIDs or local jobs)."""
+    _require_local_or_cloud_auth(authorization)
     cand_name = payload.candidate_name.strip()
     cand_email = payload.candidate_email.strip()
     skills = list(payload.skills)
@@ -1824,6 +1940,7 @@ def ready_send_email(
     authorization: str = Header(default=""),
 ) -> Dict[str, Any]:
     """Send an explicitly Level-3-approved application or referral email, or return Gmail Compose URL."""
+    _require_local_or_cloud_auth(authorization)
     auth_header = authorization if isinstance(authorization, str) else ""
     cloud_auth = None
     if auth_header.lower().startswith("bearer "):
@@ -1899,6 +2016,7 @@ def cloud_chat(
         thinking_mode=payload.thinking_mode,
         extra_context=extra,
         include_local_context=False,
+        gemini_api_key=payload.gemini_api_key,
     )
     if llm_res:
         thought, clean = _split_thinking_block(llm_res["reply"])

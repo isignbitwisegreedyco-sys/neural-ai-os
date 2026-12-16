@@ -183,10 +183,18 @@ export default function WorkspaceApp({
 
   // Job Hunter local state
   const [memForm, setMemForm] = useState({ category: "career", key_name: "", value: "" });
+  const isCloudUser = user?.authProvider === "supabase";
+  const visibleNavItems = NAV_ITEMS.filter((item) => !(isCloudUser && item.id === "code"));
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" });
   }, []);
+
+  useEffect(() => {
+    if (isCloudUser && tab === "code") {
+      setTab("jobs");
+    }
+  }, [isCloudUser, tab]);
 
   useEffect(() => {
     if (chatScrollRef.current) {
@@ -226,17 +234,17 @@ export default function WorkspaceApp({
                 <span className="font-bold text-sm tracking-tight">Neural AI OS</span>
                 <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  {isCloudDemo ? "Cloud Demo" : llmMode === "gemini" ? "Gemini API" : llmMode === "ollama" ? "Llama 3.2" : "Llama · Gemini"}
+                  {isCloudDemo ? "Cloud Demo" : isCloudUser ? (hasGeminiKey ? "Gemini BYOK" : "Cloud Session") : llmMode === "gemini" ? "Gemini API" : llmMode === "ollama" ? "Llama 3.2" : "Llama · Gemini"}
                 </span>
               </div>
               <div className="text-[11px] text-stone-500 hidden sm:block">
-                Browse · Learn · Skills · Think · Code
+                {isCloudUser ? "Browse · Knowledge · Jobs · Referrals" : "Browse · Learn · Skills · Think · Code"}
               </div>
             </div>
           </div>
 
           <nav className="hidden md:flex items-center gap-1 bg-stone-100 p-1 rounded-full">
-            {NAV_ITEMS.map((item) => {
+            {visibleNavItems.map((item) => {
               const Icon = item.icon;
               const active = tab === item.id;
               return (
@@ -284,7 +292,7 @@ export default function WorkspaceApp({
 
         {/* Mobile Nav */}
         <div className="md:hidden border-t border-stone-100 px-2 py-2 flex items-center justify-around">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
             return (
@@ -420,7 +428,11 @@ export default function WorkspaceApp({
                     type="password"
                     value={geminiKeyInput}
                     onChange={(e) => setGeminiKeyInput(e.target.value)}
-                    placeholder="Paste GEMINI_API_KEY..."
+                    placeholder={
+                      isCloudUser
+                        ? "Session Gemini API key (memory-only, optional)..."
+                        : "Paste GEMINI_API_KEY..."
+                    }
                     className="flex-1 px-3 py-1.5 rounded-xl bg-white border border-stone-200 focus:border-[#111111] focus:outline-none text-xs"
                   />
                   <button type="submit" className="px-3 py-1.5 rounded-xl bg-[#111111] text-white text-xs font-semibold">
@@ -960,7 +972,7 @@ export default function WorkspaceApp({
         {/* TAB 3: SKILLS & LEARN (OPUS / CLAUDE SKILLS + KNOWLEDGE BASE) */}
         {tab === "skills" && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 fade-up">
-            {/* Left: Opus Skills Library (7 cols) */}
+            {!isCloudUser && (
             <div className="lg:col-span-7 space-y-4">
               <div className="surface-card rounded-3xl p-6 space-y-4">
                 <div>
@@ -1062,9 +1074,10 @@ export default function WorkspaceApp({
                 </button>
               </form>
             </div>
+            )}
 
-            {/* Right: Autonomous Knowledge Base (5 cols) */}
-            <div className="lg:col-span-5 space-y-4">
+            {/* Right: Autonomous Knowledge Base (5 cols locally, full width in cloud mode) */}
+            <div className={`${isCloudUser ? "lg:col-span-12" : "lg:col-span-5"} space-y-4`}>
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -1134,7 +1147,7 @@ export default function WorkspaceApp({
         )}
 
         {/* TAB 4: CODE & SELF-EVOLVE STUDIO */}
-        {tab === "code" && (
+        {!isCloudUser && tab === "code" && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 fade-up">
             {/* Left: Python Workspace Runner (7 cols) */}
             <div className="lg:col-span-7 surface-card rounded-3xl p-6 space-y-4">

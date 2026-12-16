@@ -1,0 +1,15 @@
+node_modules
+**/node_modules
+.venv
+**/.venv
+__pycache__
+**/__pycache__
+*.pyc
+backend/data
+frontend/dist
+dist-electron
+.env
+**/.env
+*.db
+*.sqlite
+.DS_Store

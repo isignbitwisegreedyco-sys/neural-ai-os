@@ -106,6 +106,7 @@ export default function App() {
   const [fileNotice, setFileNotice] = useState("");
   const [llmMode, setLlmMode] = useState("ollama");
   const [hasGeminiKey, setHasGeminiKey] = useState(false);
+  const [sessionGeminiKey, setSessionGeminiKey] = useState("");
   const [thinkingMode, setThinkingMode] = useState("deep");
   const [selectedSkill, setSelectedSkill] = useState("");
 
@@ -160,12 +161,19 @@ export default function App() {
     const reqOpts = isCloudAuth ? { accessToken: activeUser.accessToken } : {};
 
     try {
-      const [h, p, diag, radar] = await Promise.all([
-        apiFetch("/api/health", reqOpts),
-        apiFetch("/api/permissions", reqOpts),
-        apiFetch("/api/evolve/diagnostics", reqOpts),
-        apiFetch("/api/jobs/hidden-radar", reqOpts),
-      ]);
+      const [h, p, diag, radar] = isCloudAuth
+        ? [
+            ...(await Promise.all([apiFetch("/api/health", reqOpts)])),
+            { autonomy_mode: "assistant", levels: [] },
+            null,
+            await apiFetch("/api/jobs/hidden-radar", reqOpts),
+          ]
+        : await Promise.all([
+            apiFetch("/api/health", reqOpts),
+            apiFetch("/api/permissions", reqOpts),
+            apiFetch("/api/evolve/diagnostics", reqOpts),
+            apiFetch("/api/jobs/hidden-radar", reqOpts),
+          ]);
       setHealth(h);
       setPermissions(p || { autonomy_mode: "assistant", levels: [] });
       setDiagnostics(diag);
@@ -307,6 +315,8 @@ export default function App() {
     setActiveConversationId(null);
     setAgentRuns([]);
     setActiveRunSnapshot(null);
+    setSessionGeminiKey("");
+    setHasGeminiKey(false);
   };
 
   const handleSend = async (override) => {
@@ -323,6 +333,7 @@ export default function App() {
             message: text,
             thinking_mode: thinkingMode,
             skill_slug: selectedSkill,
+            ...(sessionGeminiKey ? { gemini_api_key: sessionGeminiKey } : {}),
           }),
         });
       } else {
@@ -436,6 +447,10 @@ export default function App() {
 
   const handleLlmModeChange = async (nextMode) => {
     setLlmMode(nextMode);
+    if (user?.authProvider === "supabase") {
+      setChatNotice(`Cloud chat router set to ${nextMode === "gemini" ? "Gemini API" : "Cloud Context"} for this session.`);
+      return;
+    }
     await apiFetch("/api/settings/llm", {
       method: "POST",
       body: JSON.stringify({ llm_mode: nextMode }),
@@ -448,6 +463,13 @@ export default function App() {
   const handleSaveGeminiKey = async (apiKey) => {
     const trimmed = (apiKey || "").trim();
     if (!trimmed) return;
+    if (user?.authProvider === "supabase") {
+      setSessionGeminiKey(trimmed);
+      setLlmMode("gemini");
+      setHasGeminiKey(true);
+      setChatNotice("Gemini API key active in browser memory for this session only.");
+      return;
+    }
     await apiFetch("/api/settings/llm", {
       method: "POST",
       body: JSON.stringify({ llm_mode: llmMode, gemini_api_key: trimmed }),

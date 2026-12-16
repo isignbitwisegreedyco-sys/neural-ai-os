@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from typing import Any, Dict, List, Tuple
 
@@ -145,8 +146,12 @@ def _query_neural_brain(
     thinking_mode: str = "deep",
     extra_context: str = "",
     include_local_context: bool = True,
+    gemini_api_key: str = "",
 ) -> Tuple[Dict[str, Any] | None, str]:
-    if include_local_context:
+    key_override = gemini_api_key.strip()
+    if key_override or (not include_local_context and os.getenv("GEMINI_API_KEY", "").strip()):
+        llm_mode = "gemini"
+    elif include_local_context:
         with get_db() as conn:
             mode_row = conn.execute("SELECT value FROM settings WHERE key = 'llm_mode'").fetchone()
             llm_mode = (mode_row["value"] if mode_row else "ollama").strip().lower()
@@ -155,19 +160,25 @@ def _query_neural_brain(
 
     llm_res = None
     provider_label = ""
+    allow_local_ollama = os.getenv("VERCEL") != "1"
     if llm_mode == "gemini":
         llm_res = generate_gemini_reply(
-            user_message, skill_slug, thinking_mode, extra_context, include_local_context=include_local_context
+            user_message,
+            skill_slug,
+            thinking_mode,
+            extra_context,
+            include_local_context=include_local_context,
+            api_key_override=key_override,
         )
         if llm_res:
             provider_label = "Gemini API"
-        else:
+        elif allow_local_ollama:
             llm_res = generate_ollama_reply(
                 user_message, skill_slug, thinking_mode, extra_context, include_local_context=include_local_context
             )
             if llm_res:
                 provider_label = "Local Ollama"
-    else:
+    elif allow_local_ollama:
         # "ollama" and "auto" stay local-only; the core product must not require a paid API.
         llm_res = generate_ollama_reply(
             user_message, skill_slug, thinking_mode, extra_context, include_local_context=include_local_context

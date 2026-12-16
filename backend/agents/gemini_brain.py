@@ -36,13 +36,14 @@ def generate_gemini_reply(
     thinking_mode: str = "deep",
     extra_context: str = "",
     include_local_context: bool = True,
+    api_key_override: str = "",
 ) -> Optional[Dict[str, Any]]:
     """Query Google Gemini generateContent API. Returns None if unconfigured or on error."""
     if include_local_context:
         cfg = _get_gemini_config()
     else:
         cfg = {"api_key": os.environ.get("GEMINI_API_KEY", "").strip(), "model": "gemini-2.5-flash"}
-    api_key = cfg["api_key"]
+    api_key = api_key_override.strip() or cfg["api_key"]
     model = cfg["model"]
     if not api_key:
         return None

@@ -86,7 +86,7 @@ export default function AuthModal({ initialMode = "signup", onClose, onAuthentic
               </div>
               <span className="font-bold text-sm">NeuralJobs</span>
               <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-stone-100 text-stone-600">
-                {isSupabaseConfigured ? "Supabase Auth" : "Auth Setup Needed"}
+                {isSupabaseConfigured ? "Supabase Auth" : "Local Dev Mode"}
               </span>
             </div>
             <h2 className="text-2xl font-extrabold tracking-tight pt-1">

@@ -2,29 +2,100 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
+import socket
 import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Tuple
 
-from playwright.async_api import async_playwright
-
 from database import SCREENSHOTS_DIR, get_db, rows_to_dicts, utc_now
 
 SCHEME_PREFIX = "https" + "://"
 ALT_SCHEME = "http" + "://"
+_BLOCKED_HOSTNAMES = {
+    "localhost",
+    "ip6-localhost",
+    "ip6-loopback",
+    "metadata.google.internal",
+    "metadata",
+}
+_BLOCKED_SUFFIXES = (".localhost", ".local", ".internal", ".home", ".arpa")
+
+
+def _assert_public_ip(ip_str: str) -> None:
+    ip = ipaddress.ip_address(ip_str.split("%", 1)[0])
+    if (
+        not ip.is_global
+        or ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    ):
+        raise ValueError(f"Blocked non-public IP address: {ip}")
 
 
 def normalize_url(raw_url: str) -> str:
     url = raw_url.strip()
     if not url:
         raise ValueError("URL cannot be empty")
-    if not (url.startswith(SCHEME_PREFIX) or url.startswith(ALT_SCHEME)):
-        url = SCHEME_PREFIX + url
+    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", url):
+        if not (url.lower().startswith(SCHEME_PREFIX) or url.lower().startswith(ALT_SCHEME)):
+            raise ValueError("Only http and https URLs are allowed")
+        return url
+    return SCHEME_PREFIX + url
+
+
+def validate_public_http_url(raw_url: str) -> str:
+    """Validate that a target URL is public HTTP(S) and does not point to internal/loopback networks."""
+    url = normalize_url(raw_url)
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme.lower() not in {"http", "https"}:
+        raise ValueError("Only http and https URLs are allowed")
+    hostname = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not hostname:
+        raise ValueError("URL must include a valid public hostname")
+    if hostname in _BLOCKED_HOSTNAMES or hostname.endswith(_BLOCKED_SUFFIXES):
+        raise ValueError(f"Blocked internal hostname: {hostname}")
+
+    try:
+        _assert_public_ip(hostname)
+    except ValueError as exc:
+        if "Blocked non-public IP" in str(exc):
+            raise
+        try:
+            packed = socket.inet_aton(hostname)
+            _assert_public_ip(str(ipaddress.IPv4Address(packed)))
+        except OSError:
+            pass
+
+    port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+    try:
+        addrinfos = socket.getaddrinfo(hostname, port, proto=socket.IPPROTO_TCP)
+    except socket.gaierror:
+        addrinfos = []
+    for info in addrinfos:
+        sockaddr = info[4]
+        if sockaddr:
+            _assert_public_ip(str(sockaddr[0]))
+
     return url
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        next_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if next_req is not None:
+            validate_public_http_url(next_req.full_url)
+        return next_req
+
+
+_SAFE_OPENER = urllib.request.build_opener(_SafeRedirectHandler())
 
 
 class _SimpleHTMLInspector(HTMLParser):
@@ -116,9 +187,10 @@ class _SimpleHTMLInspector(HTMLParser):
 
 
 def _fallback_http_browse(url: str) -> Dict[str, Any]:
-    req = urllib.request.Request(url, headers={"User-Agent": "PersonalAIAgent/0.2"})
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        final_url = resp.geturl()
+    safe_url = validate_public_http_url(url)
+    req = urllib.request.Request(safe_url, headers={"User-Agent": "PersonalAIAgent/0.2"})
+    with _SAFE_OPENER.open(req, timeout=15) as resp:
+        final_url = validate_public_http_url(resp.geturl())
         html = resp.read().decode("utf-8", errors="replace")
 
     parser = _SimpleHTMLInspector()
@@ -139,8 +211,8 @@ def _fallback_http_browse(url: str) -> Dict[str, Any]:
 
 
 async def browse_webpage(raw_url: str) -> Dict[str, Any]:
-    """Open a webpage with Playwright Chromium (with lightweight HTTP fallback if sandboxed)."""
-    url = normalize_url(raw_url)
+    """Open a webpage with Playwright Chromium (with lightweight HTTP fallback if unavailable/sandboxed)."""
+    url = validate_public_http_url(raw_url)
     os.makedirs(SCREENSHOTS_DIR, exist_ok=True)
     now = utc_now()
     ts = now.replace(":", "-").replace(".", "-")
@@ -149,6 +221,8 @@ async def browse_webpage(raw_url: str) -> Dict[str, Any]:
     engine_used = "Playwright Chromium"
 
     try:
+        from playwright.async_api import async_playwright
+
         async with async_playwright() as p:
             browser = await p.chromium.launch(
                 headless=True,
@@ -230,33 +304,35 @@ async def browse_webpage(raw_url: str) -> Dict[str, Any]:
         page_title = fb["page_title"]
         extracted = fb
 
-    with get_db() as conn:
-        cur = conn.execute(
-            """
-            INSERT INTO browser_sessions
-                (url, page_title, extracted_summary, detected_fields_json, screenshot_filename, status, created_at)
-            VALUES (?, ?, ?, ?, ?, 'completed', ?)
-            """,
-            (
-                final_url,
-                page_title,
-                extracted["cleanText"],
-                json.dumps(extracted["fields"]),
-                screenshot_name,
-                now,
-            ),
-        )
-        session_id = cur.lastrowid
-        conn.execute(
-            """
-            INSERT INTO activity_logs (agent_name, action, permission_level, status, details, created_at)
-            VALUES ('Intelligent Browser Agent', 'Browsed Webpage', 1, 'success', ?, ?)
-            """,
-            (
-                f"[{engine_used}] Visited {final_url} — Title: '{page_title}' ({len(extracted['fields'])} form fields detected)",
-                now,
-            ),
-        )
+    session_id = None
+    if not os.getenv("SUPABASE_URL", "").strip():
+        with get_db() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO browser_sessions
+                    (url, page_title, extracted_summary, detected_fields_json, screenshot_filename, status, created_at)
+                VALUES (?, ?, ?, ?, ?, 'completed', ?)
+                """,
+                (
+                    final_url,
+                    page_title,
+                    extracted["cleanText"],
+                    json.dumps(extracted["fields"]),
+                    screenshot_name,
+                    now,
+                ),
+            )
+            session_id = cur.lastrowid
+            conn.execute(
+                """
+                INSERT INTO activity_logs (agent_name, action, permission_level, status, details, created_at)
+                VALUES ('Intelligent Browser Agent', 'Browsed Webpage', 1, 'success', ?, ?)
+                """,
+                (
+                    f"[{engine_used}] Visited {final_url} — Title: '{page_title}' ({len(extracted['fields'])} form fields detected)",
+                    now,
+                ),
+            )
 
     return {
         "session_id": session_id,
@@ -285,7 +361,7 @@ async def fill_form_on_webpage(
             "Level 3 Confirmation Required: Submitting a web form requires explicit user approval."
         )
 
-    url = normalize_url(raw_url)
+    url = validate_public_http_url(raw_url)
     os.makedirs(SCREENSHOTS_DIR, exist_ok=True)
     now = utc_now()
     ts = now.replace(":", "-").replace(".", "-")
@@ -300,6 +376,8 @@ async def fill_form_on_webpage(
     final_url = url
 
     try:
+        from playwright.async_api import async_playwright
+
         async with async_playwright() as p:
             browser = await p.chromium.launch(
                 headless=True,
@@ -363,7 +441,9 @@ async def fill_form_on_webpage(
             filled.append(selector)
 
         if submit and confirm_level3 and post_data:
-            target = urllib.parse.urljoin(final_url, fb.get("form_action") or "")
+            target = validate_public_http_url(
+                urllib.parse.urljoin(final_url, fb.get("form_action") or "")
+            )
             encoded = urllib.parse.urlencode(post_data).encode("utf-8")
             req = urllib.request.Request(
                 target,
@@ -371,41 +451,42 @@ async def fill_form_on_webpage(
                 headers={"User-Agent": "PersonalAIAgent/0.2"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                final_url = resp.geturl()
+            with _SAFE_OPENER.open(req, timeout=15) as resp:
+                final_url = validate_public_http_url(resp.geturl())
                 submitted = resp.status < 400
 
     perm_level = 3 if submitted else 2
     action_name = "Filled & Submitted Form" if submitted else "Filled Form (Preview Only)"
 
-    with get_db() as conn:
-        conn.execute(
-            """
-            INSERT INTO browser_sessions
-                (url, page_title, extracted_summary, detected_fields_json, screenshot_filename, status, created_at)
-            VALUES (?, ?, ?, '[]', ?, ?, ?)
-            """,
-            (
-                final_url,
-                page_title,
-                f"[{engine_used}] {action_name}: filled {len(filled)} field(s), skipped {len(skipped)}.",
-                screenshot_name,
-                "submitted" if submitted else "filled_preview",
-                now,
-            ),
-        )
-        conn.execute(
-            """
-            INSERT INTO activity_logs (agent_name, action, permission_level, status, details, created_at)
-            VALUES ('Intelligent Browser Agent', ?, ?, 'success', ?, ?)
-            """,
-            (
-                action_name,
-                perm_level,
-                f"[{engine_used}] {final_url} — filled {len(filled)} fields (submitted={submitted})",
-                now,
-            ),
-        )
+    if not os.getenv("SUPABASE_URL", "").strip():
+        with get_db() as conn:
+            conn.execute(
+                """
+                INSERT INTO browser_sessions
+                    (url, page_title, extracted_summary, detected_fields_json, screenshot_filename, status, created_at)
+                VALUES (?, ?, ?, '[]', ?, ?, ?)
+                """,
+                (
+                    final_url,
+                    page_title,
+                    f"[{engine_used}] {action_name}: filled {len(filled)} field(s), skipped {len(skipped)}.",
+                    screenshot_name,
+                    "submitted" if submitted else "filled_preview",
+                    now,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO activity_logs (agent_name, action, permission_level, status, details, created_at)
+                VALUES ('Intelligent Browser Agent', ?, ?, 'success', ?, ?)
+                """,
+                (
+                    action_name,
+                    perm_level,
+                    f"[{engine_used}] {final_url} — filled {len(filled)} fields (submitted={submitted})",
+                    now,
+                ),
+            )
 
     return {
         "engine": engine_used,

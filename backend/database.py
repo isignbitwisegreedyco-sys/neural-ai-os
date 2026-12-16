@@ -5,11 +5,25 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Dict, Generator, List
 
-DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+
+def _resolve_data_dir() -> str:
+    """Use backend/data locally, falling back to /tmp on read-only serverless runtimes."""
+    backend_dir = os.path.dirname(os.path.abspath(__file__))
+    if (
+        os.getenv("VERCEL") == "1"
+        or bool(os.getenv("AWS_LAMBDA_FUNCTION_NAME"))
+        or not os.access(backend_dir, os.W_OK)
+    ):
+        return os.path.join(tempfile.gettempdir(), "neural_ai_os_data")
+    return os.path.join(backend_dir, "data")
+
+
+DATA_DIR = _resolve_data_dir()
 UPLOADS_DIR = os.path.join(DATA_DIR, "uploads")
 SCREENSHOTS_DIR = os.path.join(DATA_DIR, "screenshots")
 WORKSPACE_PROJECTS_DIR = os.path.join(DATA_DIR, "workspace_projects")
