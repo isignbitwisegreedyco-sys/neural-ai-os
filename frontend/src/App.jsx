@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from "react";
-import { handleDemoApi } from "./demoFallback";
 import LandingPage from "./components/LandingPage";
 import AuthModal from "./components/AuthModal";
 import WorkspaceApp from "./components/WorkspaceApp";
@@ -11,16 +10,22 @@ async function apiFetch(path, options = {}) {
   const headers = isFormData
     ? { ...(options.headers || {}) }
     : { "Content-Type": "application/json", ...(options.headers || {}) };
+  let res;
   try {
-    const res = await fetch(path, { ...options, headers });
-    const contentType = res.headers.get("content-type") || "";
-    if (!res.ok || !contentType.includes("application/json")) {
-      return handleDemoApi(path, options);
-    }
-    return res.json();
+    res = await fetch(path, { ...options, headers });
   } catch {
-    return handleDemoApi(path, options);
+    throw new Error("Cannot reach Neural AI OS backend at " + path + ". Start the backend and try again.");
   }
+  const contentType = res.headers.get("content-type") || "";
+  const payload = contentType.includes("application/json") ? await res.json() : await res.text();
+  if (!res.ok) {
+    const detail = typeof payload === "object" ? payload.detail : payload;
+    throw new Error(detail || ("Backend request failed (" + res.status + ")."));
+  }
+  if (!contentType.includes("application/json")) {
+    throw new Error("Unexpected backend response for " + path + "; no demo data was substituted.");
+  }
+  return payload;
 }
 
 export default function App() {
@@ -79,7 +84,7 @@ export default function App() {
   const [sending, setSending] = useState(false);
   const [chatNotice, setChatNotice] = useState("");
   const [fileNotice, setFileNotice] = useState("");
-  const [llmMode, setLlmMode] = useState("auto");
+  const [llmMode, setLlmMode] = useState("ollama");
   const [hasGeminiKey, setHasGeminiKey] = useState(false);
   const [thinkingMode, setThinkingMode] = useState("deep");
   const [selectedSkill, setSelectedSkill] = useState("");
