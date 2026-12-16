@@ -741,3 +741,38 @@ def update_llm_settings(payload: LlmSettingsRequest) -> Dict[str, Any]:
             (f"LLM mode set to {updates['llm_mode']}", now),
         )
     return {"updated": True, "llm_mode": updates["llm_mode"]}
+
+
+# ---------- Planned Job Agent & Public Market Intelligence ----------
+
+from agents.task_planner import build_job_search_plan, plan_to_dict
+from integrations.hopin_public import fetch_market_report, HopinSourceError
+
+
+class JobPlanPreviewRequest(BaseModel):
+    target_role: str = Field(default="Associate Consultant", min_length=2, max_length=160)
+    target_location: str = Field(default="Dubai, UAE", min_length=2, max_length=160)
+    include_hopin_market_intel: bool = False
+
+
+@app.post("/api/jobs/plan-preview")
+def preview_job_agent_plan(payload: JobPlanPreviewRequest) -> Dict[str, Any]:
+    """Return a validated dependency-aware job workflow; this endpoint does not execute it."""
+    try:
+        plan = build_job_search_plan(
+            target_role=payload.target_role,
+            target_location=payload.target_location,
+            include_hopin_market_intel=payload.include_hopin_market_intel,
+        )
+        return {"plan": plan_to_dict(plan), "execution_started": False}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/integrations/hopin/market-report")
+def get_hopin_public_market_report() -> Dict[str, Any]:
+    """Read Hopin's public aggregate report; no Hopin account access or job application."""
+    try:
+        return fetch_market_report()
+    except HopinSourceError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
