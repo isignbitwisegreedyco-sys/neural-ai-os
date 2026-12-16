@@ -13,7 +13,7 @@ from agents.task_planner import (
 
 class TaskPlannerTests(unittest.TestCase):
     def test_job_plan_is_valid_and_dependency_ordered(self):
-        plan = build_job_search_plan("Associate Consultant", "Dubai, UAE")
+        plan = build_job_search_plan("Any suitable role", "Any location")
         validate_plan(plan)
         batches = topological_batches(plan)
         flattened = [step_id for batch in batches for step_id in batch]
@@ -22,8 +22,16 @@ class TaskPlannerTests(unittest.TestCase):
         self.assertLess(flattened.index("score_fit"), flattened.index("prepare_drafts"))
         self.assertLess(flattened.index("approval_gate"), flattened.index("submit_approved"))
 
+    def test_global_defaults_do_not_assume_a_role_or_country(self):
+        plan = build_job_search_plan()
+        self.assertIn("Any suitable role", plan.objective)
+        self.assertIn("Any location", plan.objective)
+        score_step = next(step for step in plan.steps if step.step_id == "score_fit")
+        self.assertEqual(score_step.inputs["geography_scope"], "global")
+        self.assertTrue(score_step.inputs["location_is_user_configured"])
+
     def test_hopin_is_optional_and_not_mandatory(self):
-        plan = build_job_search_plan("Associate Consultant", "Dubai, UAE")
+        plan = build_job_search_plan()
         self.assertNotIn("hopin_market", [step.step_id for step in plan.steps])
         with_hopin = build_job_search_plan(
             "Graduate Analyst", "India", include_hopin_market_intel=True
