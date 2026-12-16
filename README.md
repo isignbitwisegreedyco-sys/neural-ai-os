@@ -1,10 +1,16 @@
-# Personal Autonomous AI Agent — Neural AI OS
+# Neural AI OS — Cloud-First Personal AI Operating System
 
 **Live Web App:** https://isignbitwisegreedyco-sys.github.io/neural-ai-os/
 
-> A commercial-grade, local-first, self-evolving Autonomous AI Assistant built on a **100% free, open-source stack**. Combines a sleek 6-tab React Command Center, FastAPI + SQLite backend, File & Resume Ingestion, Authorized Local Folder Access, Playwright Web Browsing & Form Auto-Fill, a Neural Self-Evolve & Auto-Heal Studio, and local Ollama LLM integration under a strict 4-level permission system.
+> A cloud-first personal AI operating system designed around a permanent free-tier stack: Supabase for account-scoped structured data, Cloudflare R2 for private file storage, FastAPI, React, and optional local Ollama inference. Persistent user data must not be stored on the user's local disk. The cloud migration is in progress; see the status notice below before using real personal data.
 
-## Key Capabilities (Implemented & Verified)
+## Important implementation status
+
+The repository contains legacy SQLite/local-file persistence as well as the newly added cloud storage adapter, Supabase schema migration, quota reservation functions, and authenticated cloud document endpoints. The cloud adapter is not yet wired into every existing profile, memory, task, job, and knowledge endpoint. Until that migration and its tests are complete, this branch is **not yet a fully cloud-only product**. Do not upload sensitive personal data to the legacy endpoints.
+
+See [Cloud Storage Setup](docs/CLOUD_STORAGE_SETUP.md), [Cloud Architecture](docs/ARCHITECTURE.md), [Product Vision](docs/PRODUCT_VISION.md), and [Roadmap](docs/ROADMAP.md).
+
+## Existing capabilities (not all migrated to cloud)
 
 1. **Neural Chat (Central Orchestrator):** Natural-language command center with direct paperclip file upload, live System Pulse metrics, and automatic local **Ollama** LLM grounding (`backend/agents/ollama_brain.py`) using your uploaded resume and SQLite memory.
 2. **Self-Evolve Studio & Auto-Heal Engine (`backend/agents/self_evolve.py`):**
@@ -13,16 +19,19 @@
    - **Develop with a Prompt:** Generates live FastAPI feature endpoints inside `backend/agents/custom_plugins.py`, verifies syntax before writing, commits a Git rollback snapshot, and hot-reloads while running.
 3. **Global AI Job Hunter (`backend/agents/job_hunter.py`):** Open to **any person, any role, anywhere in the world** (remote or on-site). Includes an editable **Global Candidate Profile**, dynamic relevance scoring, **Hidden Jobs Radar** (LinkedIn, X, and ATS Boolean X-Ray queries), one-tap **Apply-with-Me** tailored email drafts, **Warm Referral** outreach drafting & tracking, and duplicate-application prevention.
 4. **Intelligent Browser & Form Auto-Fill (`backend/agents/browser_agent.py`):** Uses **Playwright Chromium** (with automatic lightweight HTTP form-inspector fallback) to read webpages, detect interactive form fields, auto-fill from profile (Level 2 Preview), and require explicit Level 3 confirmation before submitting. Never fills passwords or bypasses CAPTCHA/MFA.
-5. **Files, Resume & Authorized Local Mac Access (`backend/agents/file_context.py`):** Upload PDF, DOCX, TXT, MD, CSV, JSON, or code files (`pypdf` + `python-docx`), paste raw context, and explicitly authorize or revoke local Mac folders for sandboxed file browsing and reading.
+5. **Legacy File Context (`backend/agents/file_context.py`):** Existing upload, pasted context, and authorized local folder features are SQLite/local-filesystem backed and are pending cloud migration. New authenticated cloud upload/list/download/delete endpoints are available under `/api/cloud/files`.
 6. **4-Level Permission Guardrails & Memory (`docs/PERMISSIONS.md`):** Persistent SQLite memory with full inspect/add/delete controls, Assistant vs. Autonomous Mode toggle, and a complete agent activity audit log.
 
 ## Tech Stack (100% Free-First)
 
 - **Frontend:** React 19, Vite, Tailwind CSS v4, Lucide Icons
-- **Backend:** Python, FastAPI, Uvicorn (`--reload`), Pydantic, SQLite
-- **Local AI:** Ollama (`llama3.2` on MacBook Air M1)
+- **Backend:** Python, FastAPI, Uvicorn (`--reload`), Pydantic; legacy SQLite endpoints are being migrated to Supabase
+- **Structured cloud data:** Supabase Postgres + Supabase Auth
+- **File storage:** Private Cloudflare R2 bucket with signed downloads and quota controls
+- **Local AI inference (optional):** Ollama; not used as persistent user-data storage
 - **Browser Automation:** Playwright Chromium + HTTP Form Inspector fallback
 - **Document Parsing:** `pypdf`, `python-docx`, `python-multipart`
+- **Cloud SDKs:** Supabase Python SDK and boto3 (S3-compatible R2 API)
 
 ## Project Structure
 
@@ -31,12 +40,16 @@ personal-ai-agent/
 ├── README.md
 ├── .gitignore
 ├── docs/
-│   ├── ARCHITECTURE.md        # Hybrid topology, 13-step intelligence loop & API contract
+│   ├── ARCHITECTURE.md        # Cloud-first topology, security and API contract
+│   ├── CLOUD_STORAGE_SETUP.md # Supabase + R2 setup and free-quota safeguards
+│   ├── PRODUCT_VISION.md      # Non-negotiable product requirements
 │   ├── PERMISSIONS.md         # 4-level autonomy matrix & security guarantees
 │   └── ROADMAP.md             # 8-phase incremental build checklist
 ├── backend/
 │   ├── main.py                # FastAPI server & REST APIs
-│   ├── database.py            # SQLite schema & seed data
+│   ├── database.py            # Legacy SQLite schema (migration in progress)
+│   ├── cloud_storage.py       # Supabase Auth/data + Cloudflare R2 adapter
+│   ├── migrations/            # Supabase Postgres schema and RLS policies
 │   ├── requirements.txt       # Python dependencies
 │   └── agents/
 │       ├── orchestrator.py    # Central AI Orchestrator
@@ -55,6 +68,8 @@ personal-ai-agent/
 ```
 
 ## Quick Start (macOS)
+
+The existing local development workflow is retained temporarily for legacy UI/backend development. It is not the final cloud-only deployment. Configure Supabase and R2 using [Cloud Storage Setup](docs/CLOUD_STORAGE_SETUP.md) before testing the new authenticated cloud file endpoints. The full profile, memory, task, job, and knowledge migration is still pending.
 
 Open two terminal tabs inside `personal-ai-agent/`:
 
