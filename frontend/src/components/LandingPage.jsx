@@ -111,10 +111,10 @@ export default function LandingPage({ onOpenAuth, onTryDemo }) {
               onClick={() => onOpenAuth("login")}
               className="px-4 py-2 rounded-full text-sm font-semibold text-stone-700 hover:text-[#111111] hover:bg-stone-200/60 transition"
             >
-              Log in
+              Quick setup
             </button>
             <button
-              onClick={() => onOpenAuth("signup")}
+              onClick={onTryDemo}
               className="px-4 py-2 rounded-full bg-[#111111] hover:bg-stone-800 text-white text-sm font-semibold transition shadow-sm"
             >
               Get started free
@@ -151,7 +151,7 @@ export default function LandingPage({ onOpenAuth, onTryDemo }) {
                 onClick={() => onOpenAuth("signup")}
                 className="inline-flex items-center gap-2 px-6 py-3.5 rounded-full bg-white hover:bg-stone-100 border border-stone-300 text-[#111111] text-sm font-semibold transition"
               >
-                Cloud sync account
+                Customize profile first
               </button>
             </div>
 
@@ -383,7 +383,7 @@ export default function LandingPage({ onOpenAuth, onTryDemo }) {
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
             <button
-              onClick={() => onOpenAuth("signup")}
+              onClick={onTryDemo}
               className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#111111] hover:bg-stone-800 text-white text-sm font-semibold transition"
             >
               Get started free <ArrowRight className="h-4 w-4" />
