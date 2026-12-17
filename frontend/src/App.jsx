@@ -523,7 +523,7 @@ export default function App() {
         company: job.company || "Hiring Team",
         location: job.location || "India / Remote",
         source_url: job.source_url || "",
-        snippet: job.notes || "",
+        snippet: job.details?.jd_snippet || job.notes || "",
         profile: { ...browserState.profile, ...profileForm },
       }),
     });
@@ -1336,7 +1336,7 @@ export default function App() {
           company: job.company,
           location: job.location || "India / Remote",
           source_url: job.source_url || "",
-          snippet: job.notes || "",
+          snippet: job.details?.jd_snippet || job.notes || "",
           candidate_name: profileForm.candidate_name || user?.name || "",
           candidate_email: profileForm.candidate_email || user?.email || "",
           skills: (profileForm.skills_summary || "")

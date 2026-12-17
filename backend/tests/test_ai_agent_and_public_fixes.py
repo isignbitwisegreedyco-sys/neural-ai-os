@@ -270,6 +270,44 @@ class AiAgentAndPublicFixesTests(unittest.TestCase):
             self.assertIn("Python", bd_tailor["matched_skills"])
             self.assertIn("Kubernetes", bd_tailor["missing_skills"])
 
+    def test_inspect_public_url_enriches_sparse_greenhouse_spa_with_boards_api(self):
+        with patch.dict(os.environ, {"SUPABASE_URL": "https://demo.supabase.co", "SUPABASE_ANON_KEY": "anon"}, clear=False):
+            from agents import career_ai_agent
+
+            class _FakeResp:
+                status = 200
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+                def read(self):
+                    return json.dumps({
+                        "title": "Backend Engineer, Payments",
+                        "content": "<p>Requirements: Go, Python, PostgreSQL, Kubernetes, Kafka.</p>",
+                    }).encode("utf-8")
+
+            sparse_page = {
+                "final_url": "https://stripe.com/jobs/search?gh_jid=7292520",
+                "page_title": "Stripe Careers",
+                "cleanText": "Stripe Jobs Loading...",
+                "fields": [],
+                "links": [],
+                "hasPassword": False,
+                "hasCaptcha": False,
+            }
+            with patch("agents.career_ai_agent.validate_public_http_url", side_effect=lambda u: u), \
+                 patch("agents.career_ai_agent._fallback_http_browse", return_value=sparse_page), \
+                 patch.object(career_ai_agent._SAFE_OPENER, "open", return_value=_FakeResp()) as mock_open:
+                page = career_ai_agent.inspect_public_url("https://stripe.com/jobs/search?gh_jid=7292520")
+            self.assertIn("PostgreSQL", page["cleanText"])
+            self.assertIn("Kubernetes", page["cleanText"])
+            self.assertEqual(page["page_title"], "Backend Engineer, Payments")
+            called_req = mock_open.call_args[0][0]
+            self.assertIn("boards-api.greenhouse.io/v1/boards/stripe/jobs/7292520", called_req.full_url)
+
 
 if __name__ == "__main__":
     unittest.main()

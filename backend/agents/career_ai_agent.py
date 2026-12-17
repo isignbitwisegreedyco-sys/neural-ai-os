@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import os
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional, Sequence
 
-from agents.browser_agent import _fallback_http_browse, validate_public_http_url, web_search
+from agents.browser_agent import _SAFE_OPENER, _fallback_http_browse, validate_public_http_url, web_search
 from agents.discovery_sources import find_company_referrers, run_public_job_hunt
 from agents.resume_matcher import (
     KNOWN_SKILLS,
@@ -26,7 +28,31 @@ _URL_IN_TEXT_RE = re.compile(r"https?://[^\s<>'\"`)\]]+", re.IGNORECASE)
 def inspect_public_url(raw_url: str) -> Dict[str, Any]:
     """Safely fetch and parse a public web/job page without local filesystem or SQLite writes."""
     safe_url = validate_public_http_url(raw_url)
-    return _fallback_http_browse(safe_url)
+    page = _fallback_http_browse(safe_url)
+    parsed = urllib.parse.urlparse(str(page.get("final_url") or safe_url))
+    qs = urllib.parse.parse_qs(parsed.query)
+    gh_jid = (qs.get("gh_jid") or [""])[0].strip()
+    if gh_jid.isdigit() and len(str(page.get("cleanText") or "")) < 700:
+        host_parts = [p for p in parsed.netloc.lower().split(".") if p and p not in {"www", "jobs", "careers", "boards"}]
+        board_slug = host_parts[0] if host_parts else ""
+        if board_slug and re.match(r"^[a-z0-9-]+$", board_slug):
+            api_url = validate_public_http_url(
+                f"https://boards-api.greenhouse.io/v1/boards/{board_slug}/jobs/{gh_jid}"
+            )
+            try:
+                req = urllib.request.Request(api_url, headers={"User-Agent": "NeuralJobs/1.0"})
+                with _SAFE_OPENER.open(req, timeout=8) as resp:
+                    if resp.status == 200:
+                        data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                        raw_html = html.unescape(str(data.get("content") or ""))
+                        clean = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", raw_html)).strip()
+                        if clean:
+                            page["cleanText"] = clean[:5000]
+                        if data.get("title"):
+                            page["page_title"] = str(data["title"])
+            except Exception:
+                pass
+    return page
 
 
 def _call_gemini_chat(
