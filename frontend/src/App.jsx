@@ -33,12 +33,25 @@ async function apiFetch(path, options = {}) {
     throw new Error("Cannot reach Neural AI OS backend at " + path + ". Start the backend and try again.");
   }
   const contentType = res.headers.get("content-type") || "";
-  const payload = contentType.includes("application/json") ? await res.json() : await res.text();
+  const isJson = contentType.includes("application/json");
+  const payload = isJson ? await res.json() : await res.text();
   if (!res.ok) {
-    const detail = typeof payload === "object" ? payload.detail : payload;
+    if (isJson && payload?.detail) {
+      throw new Error(payload.detail);
+    }
+    if (!isJson && /<html|<!doctype/i.test(String(payload))) {
+      throw new Error(
+        "No backend server is connected on this static site (" +
+          path +
+          " returned HTTP " +
+          res.status +
+          "). Click 'Launch Free Workspace (No Sign-Up)' to use all features right in your browser."
+      );
+    }
+    const detail = typeof payload === "object" ? payload?.detail : String(payload).slice(0, 180);
     throw new Error(detail || "Backend request failed (" + res.status + ").");
   }
-  if (!contentType.includes("application/json")) {
+  if (!isJson) {
     throw new Error("Unexpected backend response for " + path + "; no demo data was substituted.");
   }
   return payload;

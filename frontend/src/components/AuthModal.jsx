@@ -229,31 +229,34 @@ export default function AuthModal({ initialMode = "signup", onClose, onAuthentic
               <ArrowRight className="h-4 w-4" />
             </button>
 
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={async () => {
-                setErrorMsg("");
-                setSubmitting(true);
-                try {
-                  await onAuthenticate({
-                    id: "local-workspace",
-                    name: name.trim() || "Local Workspace",
-                    email: email.trim(),
-                    authProvider: "local",
-                    target_role: targetRole.trim() || "Any suitable role",
-                    target_location: targetLocation.trim() || "India & Worldwide / Remote",
-                  });
-                } catch (err) {
-                  setErrorMsg(err?.message || "Local FastAPI backend is not reachable.");
-                } finally {
-                  setSubmitting(false);
-                }
-              }}
-              className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700 font-semibold text-xs transition"
-            >
-              Connect Local FastAPI Backend (localhost:8000)
-            </button>
+            {typeof window !== "undefined" &&
+              (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={async () => {
+                    setErrorMsg("");
+                    setSubmitting(true);
+                    try {
+                      await onAuthenticate({
+                        id: "local-workspace",
+                        name: name.trim() || "Local Workspace",
+                        email: email.trim(),
+                        authProvider: "local",
+                        target_role: targetRole.trim() || "Any suitable role",
+                        target_location: targetLocation.trim() || "India & Worldwide / Remote",
+                      });
+                    } catch (err) {
+                      setErrorMsg(err?.message || "Local FastAPI backend is not reachable.");
+                    } finally {
+                      setSubmitting(false);
+                    }
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700 font-semibold text-xs transition"
+                >
+                  Connect Local FastAPI Backend (localhost:8000)
+                </button>
+              )}
 
             <details className="text-[11px] text-stone-500 bg-stone-50 rounded-xl px-3 py-2 border border-stone-200/70">
               <summary className="cursor-pointer font-semibold text-stone-600">
