@@ -227,31 +227,56 @@ export default function AuthModal({ initialMode = "signup", onClose, onAuthentic
           </button>
 
           {!isSupabaseConfigured && (
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={async () => {
-                setErrorMsg("");
-                setSubmitting(true);
-                try {
-                  await onAuthenticate({
-                    id: "local-workspace",
-                    name: name.trim() || "Local Workspace",
-                    email: email.trim(),
-                    authProvider: "local",
-                    target_role: targetRole.trim() || "Any suitable role",
-                    target_location: targetLocation.trim() || "India & Worldwide / Remote",
-                  });
-                } catch (err) {
-                  setErrorMsg(err?.message || "Local FastAPI backend is not reachable.");
-                } finally {
-                  setSubmitting(false);
-                }
-              }}
-              className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-800 font-semibold text-xs transition"
-            >
-              Continue with Local FastAPI Backend (no Supabase keys yet)
-            </button>
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={async () => {
+                  setErrorMsg("");
+                  setSubmitting(true);
+                  try {
+                    await onAuthenticate({
+                      id: "browser-guest",
+                      name: name.trim() || "Guest Builder",
+                      email: email.trim(),
+                      authProvider: "browser",
+                      target_role: targetRole.trim() || "Software Engineer",
+                      target_location: targetLocation.trim() || "India & Worldwide / Remote",
+                    });
+                  } finally {
+                    setSubmitting(false);
+                  }
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition shadow-xs"
+              >
+                Launch Instant Free Workspace (No Sign-Up · Saves in Browser)
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={async () => {
+                  setErrorMsg("");
+                  setSubmitting(true);
+                  try {
+                    await onAuthenticate({
+                      id: "local-workspace",
+                      name: name.trim() || "Local Workspace",
+                      email: email.trim(),
+                      authProvider: "local",
+                      target_role: targetRole.trim() || "Any suitable role",
+                      target_location: targetLocation.trim() || "India & Worldwide / Remote",
+                    });
+                  } catch (err) {
+                    setErrorMsg(err?.message || "Local FastAPI backend is not reachable.");
+                  } finally {
+                    setSubmitting(false);
+                  }
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-800 font-semibold text-xs transition"
+              >
+                Connect Local FastAPI Backend (localhost:8000)
+              </button>
+            </div>
           )}
         </form>
       </div>

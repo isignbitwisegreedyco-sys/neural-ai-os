@@ -1,0 +1,110 @@
+{
+  "version": "2.0",
+  "note": "Expandable catalog of public job APIs and official company ATS career boards. Users can also add or remove boards directly inside the app.",
+  "publicApis": [
+    {
+      "id": "remotive",
+      "name": "Remotive",
+      "region": "Global / Remote",
+      "type": "remotive",
+      "enabled": true
+    },
+    {
+      "id": "arbeitnow",
+      "name": "Arbeitnow",
+      "region": "Europe / Remote",
+      "type": "arbeitnow",
+      "enabled": true
+    },
+    {
+      "id": "jobicy",
+      "name": "Jobicy",
+      "region": "Global / Remote",
+      "type": "jobicy",
+      "enabled": true
+    },
+    {
+      "id": "themuse",
+      "name": "The Muse",
+      "region": "Global / Hybrid",
+      "type": "themuse",
+      "enabled": true
+    }
+  ],
+  "companyBoards": [
+    { "id": "gh-groww", "company": "Groww", "provider": "greenhouse", "slug": "groww", "region": "India", "enabled": true },
+    { "id": "lever-meesho", "company": "Meesho", "provider": "lever", "slug": "meesho", "region": "India", "enabled": true },
+    { "id": "lever-cred", "company": "CRED", "provider": "lever", "slug": "cred", "region": "India", "enabled": true },
+    { "id": "gh-razorpay", "company": "Razorpay", "provider": "greenhouse", "slug": "razorpaysoftwareprivatelimited", "region": "India", "enabled": true },
+    { "id": "gh-postman", "company": "Postman", "provider": "greenhouse", "slug": "postman", "region": "India & Global", "enabled": true },
+    { "id": "gh-browserstack", "company": "BrowserStack", "provider": "greenhouse", "slug": "browserstack", "region": "India & Global", "enabled": true },
+    { "id": "lever-chargebee", "company": "Chargebee", "provider": "lever", "slug": "chargebee", "region": "India & Global", "enabled": true },
+    { "id": "gh-phonepe", "company": "PhonePe", "provider": "greenhouse", "slug": "phonepe", "region": "India", "enabled": true },
+    { "id": "gh-swiggy", "company": "Swiggy", "provider": "greenhouse", "slug": "swiggy", "region": "India", "enabled": true },
+    { "id": "gh-stripe", "company": "Stripe", "provider": "greenhouse", "slug": "stripe", "region": "Global / India", "enabled": true },
+    { "id": "gh-figma", "company": "Figma", "provider": "greenhouse", "slug": "figma", "region": "Global", "enabled": true },
+    { "id": "gh-airbnb", "company": "Airbnb", "provider": "greenhouse", "slug": "airbnb", "region": "Global / India", "enabled": true },
+    { "id": "gh-databricks", "company": "Databricks", "provider": "greenhouse", "slug": "databricks", "region": "Global / India", "enabled": true },
+    { "id": "gh-cloudflare", "company": "Cloudflare", "provider": "greenhouse", "slug": "cloudflare", "region": "Global / India", "enabled": true },
+    { "id": "gh-anthropic", "company": "Anthropic", "provider": "greenhouse", "slug": "anthropic", "region": "Global", "enabled": true },
+    { "id": "gh-vercel", "company": "Vercel", "provider": "greenhouse", "slug": "vercel", "region": "Global / Remote", "enabled": true },
+    { "id": "gh-discord", "company": "Discord", "provider": "greenhouse", "slug": "discord", "region": "Global", "enabled": true },
+    { "id": "gh-gitlab", "company": "GitLab", "provider": "greenhouse", "slug": "gitlab", "region": "Global / Remote", "enabled": true },
+    { "id": "gh-coinbase", "company": "Coinbase", "provider": "greenhouse", "slug": "coinbase", "region": "Global / India", "enabled": true },
+    { "id": "gh-twilio", "company": "Twilio", "provider": "greenhouse", "slug": "twilio", "region": "Global / India", "enabled": true },
+    { "id": "lever-atlassian", "company": "Atlassian", "provider": "lever", "slug": "atlassian", "region": "Global / India", "enabled": false },
+    { "id": "gh-dropbox", "company": "Dropbox", "provider": "greenhouse", "slug": "dropbox", "region": "Global / Remote", "enabled": false },
+    { "id": "gh-notion", "company": "Notion", "provider": "greenhouse", "slug": "notion", "region": "Global", "enabled": false },
+    { "id": "gh-brex", "company": "Brex", "provider": "greenhouse", "slug": "brex", "region": "Global / Remote", "enabled": false }
+  ],
+  "radarPortals": [
+    {
+      "id": "linkedin-posts",
+      "name": "LinkedIn Hiring Posts",
+      "badge": "Hidden Roles",
+      "template": "site:linkedin.com/posts (\"we're hiring\" OR \"hiring\" OR \"send your resume\" OR \"DM me\") \"{role}\" \"{location}\""
+    },
+    {
+      "id": "naukri-fresh",
+      "name": "Naukri Live Listings",
+      "badge": "India Portal",
+      "template": "site:naukri.com \"{role}\" \"{location}\""
+    },
+    {
+      "id": "x-founders",
+      "name": "X / Twitter Founder Posts",
+      "badge": "First-5 Window",
+      "template": "site:x.com (\"we're hiring\" OR \"hiring\" OR \"DM me\") \"{role}\" \"{location}\""
+    },
+    {
+      "id": "instagram-hiring",
+      "name": "Instagram Hiring Posts",
+      "badge": "Social Radar",
+      "template": "site:instagram.com (\"we are hiring\" OR \"hiring now\" OR \"send your resume\") \"{role}\" \"{location}\""
+    },
+    {
+      "id": "wellfound-startups",
+      "name": "Wellfound Startups",
+      "badge": "Startups",
+      "template": "site:wellfound.com/jobs \"{role}\" \"{location}\""
+    },
+    {
+      "id": "internshala-india",
+      "name": "Internshala Roles",
+      "badge": "Early Career",
+      "template": "site:internshala.com \"{role}\" \"{location}\""
+    },
+    {
+      "id": "ats-xray",
+      "name": "Direct ATS X-Ray (Greenhouse/Lever/Ashby/Workday)",
+      "badge": "Direct Apply",
+      "template": "(site:boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.ashbyhq.com OR site:myworkdayjobs.com) \"{role}\" \"{location}\""
+    },
+    {
+      "id": "linkedin-referrals",
+      "name": "LinkedIn Warm Referrers",
+      "badge": "Referrals",
+      "template": "site:linkedin.com/posts (\"happy to refer\" OR \"can refer\" OR \"#referral\") \"{role}\" \"{location}\""
+    }
+  ]
+}

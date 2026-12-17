@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import JobHunterWorkspace from "./JobHunterWorkspace";
+import CommandCenterTab from "./CommandCenterTab";
 import {
   AlertCircle,
   Bookmark,
@@ -41,11 +42,12 @@ import {
 } from "lucide-react";
 
 const NAV_ITEMS = [
+  { id: "command", label: "Command OS", icon: Sparkles },
+  { id: "jobs", label: "Job Hunter", icon: Briefcase },
   { id: "chat", label: "AI Chat", icon: MessageSquare },
   { id: "browser", label: "AI Browser", icon: Globe },
   { id: "skills", label: "Skills & Learn", icon: Brain },
   { id: "code", label: "Code & Evolve", icon: Code2 },
-  { id: "jobs", label: "Job Hunter", icon: Briefcase },
 ];
 
 const LLM_MODES = [
@@ -157,8 +159,27 @@ export default function WorkspaceApp({
   filling,
   handleFillForm,
   browserNotice,
+  companyBoards = [],
+  publicApis = [],
+  radarPortals = [],
+  interviewSession = null,
+  pitchDeck = null,
+  agentLogs = [],
+  onAddBoard,
+  onToggleBoard,
+  onRemoveBoard,
+  onAddParsedJob,
+  onUpdateProfileFields,
+  onSetInterviewSession,
+  onSetPitchDeck,
+  onAppendAgentLog,
+  onExportBackup,
+  applicationVault = {},
+  portalSessions = {},
+  onUpdateVault,
+  onTogglePortalSession,
 }) {
-  const [tab, setTab] = useState("chat");
+  const [tab, setTab] = useState("command");
   const [showKeyBox, setShowKeyBox] = useState(false);
   const [geminiKeyInput, setGeminiKeyInput] = useState("");
   const [expandedThoughts, setExpandedThoughts] = useState({});
@@ -184,7 +205,8 @@ export default function WorkspaceApp({
   // Job Hunter local state
   const [memForm, setMemForm] = useState({ category: "career", key_name: "", value: "" });
   const isCloudUser = user?.authProvider === "supabase";
-  const visibleNavItems = NAV_ITEMS.filter((item) => !(isCloudUser && item.id === "code"));
+  const isBrowserUser = user?.authProvider === "browser";
+  const visibleNavItems = NAV_ITEMS.filter((item) => !((isCloudUser || isBrowserUser) && item.id === "code"));
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" });
@@ -234,7 +256,7 @@ export default function WorkspaceApp({
                 <span className="font-bold text-sm tracking-tight">Neural AI OS</span>
                 <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  {isCloudDemo ? "Cloud Demo" : isCloudUser ? (hasGeminiKey ? "Gemini BYOK" : "Cloud Session") : llmMode === "gemini" ? "Gemini API" : llmMode === "ollama" ? "Llama 3.2" : "Llama · Gemini"}
+                  {isBrowserUser ? "Zero-Cost Browser" : isCloudDemo ? "Cloud Demo" : isCloudUser ? (hasGeminiKey ? "Gemini BYOK" : "Cloud Session") : llmMode === "gemini" ? "Gemini API" : llmMode === "ollama" ? "Llama 3.2" : "Llama · Gemini"}
                 </span>
               </div>
               <div className="text-[11px] text-stone-500 hidden sm:block">
@@ -327,6 +349,38 @@ export default function WorkspaceApp({
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
+        )}
+
+        {/* TAB 0: ONE-WISH MULTI-AGENT COMMAND OS */}
+        {tab === "command" && (
+          <CommandCenterTab
+            profile={profileForm}
+            jobs={jobData.jobs || []}
+            companyBoards={companyBoards}
+            publicApis={publicApis}
+            radarPortals={radarPortals}
+            interviewSession={interviewSession}
+            pitchDeck={pitchDeck}
+            agentLogs={agentLogs}
+            isBrowserMode={isBrowserUser}
+            onAddBoard={onAddBoard}
+            onToggleBoard={onToggleBoard}
+            onRemoveBoard={onRemoveBoard}
+            onAddParsedJob={onAddParsedJob}
+            onUpdateProfileFields={onUpdateProfileFields}
+            onSetInterviewSession={onSetInterviewSession}
+            onSetPitchDeck={onSetPitchDeck}
+            onAppendAgentLog={onAppendAgentLog}
+            onExportBackup={onExportBackup}
+            applicationVault={applicationVault}
+            portalSessions={portalSessions}
+            onUpdateVault={onUpdateVault}
+            onTogglePortalSession={onTogglePortalSession}
+            onOpenRadarQuery={openRadarQuery}
+            onOpenMailto={openMailtoDraft}
+            onNavigateTab={setTab}
+            onTriggerJobHunt={onRunGlobalJobHunter}
+          />
         )}
 
         {/* TAB 1: AI CHAT (GEMINI / CHATGPT / CLAUDE OPUS COMMAND CENTER) */}

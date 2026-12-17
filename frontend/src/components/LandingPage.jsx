@@ -142,16 +142,16 @@ export default function LandingPage({ onOpenAuth, onTryDemo }) {
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
-                onClick={() => onOpenAuth("signup")}
+                onClick={onTryDemo}
                 className="inline-flex items-center gap-2 px-6 py-3.5 rounded-full bg-[#111111] hover:bg-stone-800 text-white text-sm font-semibold shadow-md transition"
               >
-                Create free account <ArrowRight className="h-4 w-4" />
+                Start free — no sign-up <ArrowRight className="h-4 w-4" />
               </button>
               <button
-                onClick={onTryDemo}
+                onClick={() => onOpenAuth("signup")}
                 className="inline-flex items-center gap-2 px-6 py-3.5 rounded-full bg-white hover:bg-stone-100 border border-stone-300 text-[#111111] text-sm font-semibold transition"
               >
-                Explore live workspace
+                Cloud sync account
               </button>
             </div>
 
