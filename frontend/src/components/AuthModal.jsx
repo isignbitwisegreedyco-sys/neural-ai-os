@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import BrandLogo from "./BrandLogo";
 import { AlertCircle, ArrowRight, CheckCircle2, Sparkles, X } from "lucide-react";
 import {
   ensureSupabaseReady,
@@ -106,21 +107,19 @@ export default function AuthModal({ initialMode = "signup", supabaseReady, onClo
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-sm flex items-center justify-center p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md bg-white rounded-3xl border border-stone-200 shadow-2xl p-6 sm:p-7 space-y-5 fade-up"
+        className="w-full max-w-md bg-white rounded-3xl border border-slate-200 shadow-2xl p-6 sm:p-7 space-y-5 fade-up"
       >
         <div className="flex items-start justify-between">
           <div className="space-y-1">
             <div className="inline-flex items-center gap-2">
-              <div className="h-7 w-7 rounded-lg bg-[#111111] text-white flex items-center justify-center font-bold text-xs">
-                N
-              </div>
-              <span className="font-bold text-sm">NeuralJobs</span>
+              <BrandLogo size="sm" animated />
+              <span className="font-extrabold text-sm text-[#0F172A]">NeuralJobs</span>
               <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                {cloudReady ? "Supabase Auth" : "Zero-Cost Free Mode"}
+                {cloudReady ? "Cloud + Express Pass" : "Zero-Cost Free Mode"}
               </span>
             </div>
             <h2 className="text-2xl font-extrabold tracking-tight pt-1">
@@ -356,7 +355,7 @@ export default function AuthModal({ initialMode = "signup", supabaseReady, onClo
             <button
               type="submit"
               disabled={submitting}
-              className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-[#111111] hover:bg-stone-800 disabled:opacity-50 text-white font-semibold text-sm transition shadow-sm"
+              className="cta-shimmer w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-gradient-to-r from-[#0F172A] to-[#1E1B4B] hover:from-[#1E293B] hover:to-[#312E81] disabled:opacity-50 text-white font-semibold text-sm transition shadow-sm"
             >
               {submitting
                 ? "Authenticating..."

@@ -262,8 +262,9 @@ export default function CommandCenterTab({
       )}
 
       {/* Hero One-Wish Command Bar */}
-      <section className="rounded-3xl bg-[#111111] text-white p-6 sm:p-7 shadow-xl space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <section className="pass-foil relative overflow-hidden rounded-3xl text-white p-6 sm:p-7 shadow-xl border border-indigo-900/40 space-y-4">
+        <div className="pass-scanline pointer-events-none absolute inset-y-0 left-0 w-1/3 opacity-35" />
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-widest text-emerald-400">
               <Wand2 className="h-3.5 w-3.5" /> One-Wish Multi-Agent Commander · Zero-Cost Open Source

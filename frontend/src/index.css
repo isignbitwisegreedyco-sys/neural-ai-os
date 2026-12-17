@@ -6,28 +6,140 @@
   }
 
   body {
-    font-family: "SF Pro Display", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background-color: #fafaf9;
-    color: #111111;
+    font-family: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background-color: #F8FAFC;
+    color: #0F172A;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  code, pre, .font-mono {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   }
 }
 
 .surface-card {
-  background: #ffffff;
-  border: 1px solid #e7e5e4;
-  box-shadow: 0 1px 2px rgba(17, 17, 17, 0.04), 0 8px 24px -12px rgba(17, 17, 17, 0.06);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 10px 28px -14px rgba(15, 23, 42, 0.08);
+  transition: border-color 0.22s ease, box-shadow 0.22s ease, transform 0.22s ease;
 }
 
 .surface-card-hover:hover {
-  border-color: #d6d3d1;
-  box-shadow: 0 4px 12px rgba(17, 17, 17, 0.06), 0 16px 32px -12px rgba(17, 17, 17, 0.09);
+  border-color: #CBD5E1;
+  box-shadow:
+    0 6px 18px rgba(15, 23, 42, 0.06),
+    0 20px 38px -14px rgba(30, 27, 75, 0.12);
+  transform: translateY(-2px);
+}
+
+/* Subtle Architectural Hero Mesh + Hairline Grid */
+.hero-canvas {
+  background-color: #F8FAFC;
+  background-image:
+    radial-gradient(60% 45% at 78% 18%, rgba(16, 185, 129, 0.11) 0%, rgba(16, 185, 129, 0) 70%),
+    radial-gradient(50% 45% at 15% 10%, rgba(79, 70, 229, 0.09) 0%, rgba(79, 70, 229, 0) 70%),
+    linear-gradient(to right, rgba(15, 23, 42, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.035) 1px, transparent 1px);
+  background-size: auto, auto, 36px 36px, 36px 36px;
+}
+
+/* Express Brand Logo Kinetic Speed Trails */
+.express-streak-1 {
+  animation: expressGlide 2.6s ease-in-out infinite;
+}
+.express-streak-2 {
+  animation: expressGlide 2.6s ease-in-out 0.22s infinite;
+}
+.express-streak-3 {
+  animation: expressGlide 2.6s ease-in-out 0.44s infinite;
+}
+
+.group:hover .express-streak-1,
+.group:hover .express-streak-2,
+.group:hover .express-streak-3 {
+  animation-duration: 1s;
+}
+
+@keyframes expressGlide {
+  0%, 100% {
+    transform: translateX(0px);
+    opacity: 0.92;
+  }
+  50% {
+    transform: translateX(1.7px);
+    opacity: 1;
+  }
+}
+
+/* Primary Shimmer CTA Sweep */
+.cta-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+.cta-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: -40% auto -40% -60%;
+  width: 45%;
+  background: linear-gradient(105deg, transparent 20%, rgba(255, 255, 255, 0.24) 50%, transparent 80%);
+  transform: skewX(-18deg);
+  transition: transform 0.65s ease;
+  pointer-events: none;
+}
+.cta-shimmer:hover::after {
+  transform: translateX(360%) skewX(-18deg);
+}
+
+/* Dual-Fade Company Strip Marquee */
+.marquee-mask {
+  mask-image: linear-gradient(to right, transparent 0%, black 10%, black 90%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, black 10%, black 90%, transparent 100%);
+}
+
+.marquee-track {
+  display: flex;
+  width: max-content;
+  animation: marqueeScroll 30s linear infinite;
+}
+
+.marquee-wrap:hover .marquee-track {
+  animation-play-state: paused;
+}
+
+@keyframes marqueeScroll {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+/* Express Career Pass Foil Sheen */
+.pass-foil {
+  background: linear-gradient(135deg, #0F172A 0%, #1E1B4B 52%, #0B252E 100%);
+}
+
+.pass-scanline {
+  background: linear-gradient(90deg, transparent, rgba(16, 185, 129, 0.28), rgba(6, 182, 212, 0.28), transparent);
+  animation: passScan 4.5s ease-in-out infinite;
+}
+
+@keyframes passScan {
+  0%, 100% {
+    transform: translateX(-100%);
+  }
+  50% {
+    transform: translateX(100%);
+  }
 }
 
 .fade-up {
-  animation: fadeUp 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: fadeUp 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes fadeUp {
@@ -62,6 +174,20 @@
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .express-streak-1,
+  .express-streak-2,
+  .express-streak-3,
+  .marquee-track,
+  .pass-scanline,
+  .fade-up {
+    animation: none !important;
+  }
+  .surface-card-hover:hover {
+    transform: none;
+  }
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -70,9 +196,9 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #d6d3d1;
+  background: #CBD5E1;
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #a8a29e;
+  background: #94A3B8;
 }

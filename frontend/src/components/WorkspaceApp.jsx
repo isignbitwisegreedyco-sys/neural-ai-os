@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import BrandLogo from "./BrandLogo";
 import JobHunterWorkspace from "./JobHunterWorkspace";
 import CommandCenterTab from "./CommandCenterTab";
 import { generateInterviewSession, generatePitchDeck } from "../lib/wishCommander";
@@ -286,29 +287,27 @@ export default function WorkspaceApp({
   };
 
   return (
-    <div className="min-h-screen bg-[#fafaf9] text-[#111111] flex flex-col">
+    <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col">
       {/* Commercial Top App Header */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-stone-200">
+      <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="h-8 w-8 rounded-xl bg-[#111111] text-white flex items-center justify-center font-bold text-sm">
-              N
-            </div>
+            <BrandLogo size="md" animated />
             <div className="leading-tight">
               <div className="flex items-center gap-2">
-                <span className="font-bold text-sm tracking-tight">NeuralJobs</span>
+                <span className="font-extrabold text-sm tracking-tight text-[#0F172A]">NeuralJobs</span>
                 <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
                   {isBrowserUser ? "Free Workspace" : isCloudDemo ? "Preview" : isCloudUser ? "Cloud" : "Local"}
                 </span>
               </div>
-              <div className="text-[11px] text-stone-500 hidden sm:block">
+              <div className="text-[11px] text-slate-500 hidden sm:block">
                 {isBrowserUser ? "Command · Radar · Auto-Fill · Interviews" : isCloudUser ? "Command · Pipeline · AI Chat" : "Local Developer Workspace"}
               </div>
             </div>
           </div>
 
-          <nav className="hidden md:flex items-center gap-1 bg-stone-100 p-1 rounded-full">
+          <nav className="hidden md:flex items-center gap-1 bg-slate-100/90 border border-slate-200/70 p-1 rounded-full">
             {visibleNavItems.map((item) => {
               const Icon = item.icon;
               const active = tab === item.id;
@@ -317,7 +316,7 @@ export default function WorkspaceApp({
                   key={item.id}
                   onClick={() => setTab(item.id)}
                   className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition ${
-                    active ? "bg-white text-[#111111] shadow-xs" : "text-stone-600 hover:text-[#111111]"
+                    active ? "bg-white text-[#0F172A] shadow-xs" : "text-slate-600 hover:text-[#0F172A]"
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
@@ -331,15 +330,15 @@ export default function WorkspaceApp({
             <button
               onClick={onRefresh}
               title="Refresh"
-              className="p-2 rounded-full text-stone-500 hover:text-[#111111] hover:bg-stone-100 transition"
+              className="p-2 rounded-full text-slate-500 hover:text-[#0F172A] hover:bg-slate-100 transition"
             >
               <RefreshCw className="h-4 w-4" />
             </button>
             <button
               onClick={() => setTab("jobs")}
-              className="hidden sm:inline-flex items-center gap-2 pl-2 pr-3 py-1 rounded-full bg-stone-100 hover:bg-stone-200/80 text-xs font-semibold transition"
+              className="hidden sm:inline-flex items-center gap-2 pl-2 pr-3 py-1 rounded-full bg-slate-100 hover:bg-slate-200/80 text-xs font-semibold transition"
             >
-              <span className="h-6 w-6 rounded-full bg-[#111111] text-white flex items-center justify-center text-[11px]">
+              <span className="h-6 w-6 rounded-full bg-gradient-to-br from-[#0F172A] to-[#1E1B4B] text-white flex items-center justify-center text-[11px] font-bold">
                 {(user?.name || "U").slice(0, 1).toUpperCase()}
               </span>
               <span className="max-w-[90px] truncate">{user?.name || "Account"}</span>
@@ -347,7 +346,7 @@ export default function WorkspaceApp({
             <button
               onClick={onLogout}
               title="Log out"
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-stone-200 hover:bg-stone-100 text-xs font-semibold text-stone-600 transition"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-600 transition"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Log out</span>
@@ -356,7 +355,7 @@ export default function WorkspaceApp({
         </div>
 
         {/* Mobile Nav */}
-        <div className="md:hidden border-t border-stone-100 px-2 py-2 flex items-center justify-around">
+        <div className="md:hidden border-t border-slate-100 px-2 py-2 flex items-center justify-around">
           {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -365,7 +364,7 @@ export default function WorkspaceApp({
                 key={item.id}
                 onClick={() => setTab(item.id)}
                 className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold ${
-                  active ? "text-[#111111]" : "text-stone-400"
+                  active ? "text-[#0F172A]" : "text-slate-400"
                 }`}
               >
                 <Icon className="h-4 w-4" />
