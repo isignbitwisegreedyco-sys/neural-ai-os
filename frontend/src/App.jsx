@@ -143,9 +143,11 @@ export default function App() {
   const [sending, setSending] = useState(false);
   const [chatNotice, setChatNotice] = useState("");
   const [fileNotice, setFileNotice] = useState("");
-  const [llmMode, setLlmMode] = useState("ollama");
+  const [llmMode, setLlmMode] = useState("auto");
   const [hasGeminiKey, setHasGeminiKey] = useState(false);
   const [sessionGeminiKey, setSessionGeminiKey] = useState("");
+  const [sessionGroqKey, setSessionGroqKey] = useState("");
+  const [aiProviderPref, setAiProviderPref] = useState("auto");
   const [thinkingMode, setThinkingMode] = useState("deep");
   const [selectedSkill, setSelectedSkill] = useState("");
 
@@ -220,7 +222,10 @@ export default function App() {
     setMessages(st.messages || []);
     setHiddenRadar({
       active_resume: st.profile?.resume_filename || "",
-      presets: (st.radarPortals || []).map((p) => ({
+      presets: (st.radarPortals || []).map((p, idx) => ({
+        id: p.id || `radar-${idx}`,
+        badge: p.badge || "Radar",
+        why: p.why || "Searches recent public hiring posts & direct ATS listings past 7 days.",
         label: p.name,
         query: (p.template || p.queryTemplate || "")
           .replace(/\{role\}/g, st.profile?.target_role || "Software Engineer")
@@ -429,11 +434,107 @@ export default function App() {
     setHasGeminiKey(false);
   };
 
+  const normalizeAgentJobs = (rawJobs = []) =>
+    (rawJobs || []).map((j) => {
+      const jd = j.details && typeof j.details === "object" ? j.details : {};
+      const refLeads = Array.isArray(jd.referral_leads || j.referral_leads) ? (jd.referral_leads || j.referral_leads) : [];
+      const refDrafts = Array.isArray(jd.referral_drafts || j.referral_drafts) ? (jd.referral_drafts || j.referral_drafts) : [];
+      const appEmail = jd.application_email || j.application_email || null;
+      const postedTs = Number(j.posted_ts || jd.posted_ts || 0);
+      return {
+        id: j.id || `job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        title: j.title,
+        company: j.company,
+        location: j.location || "India / Remote",
+        source: j.source || jd.source || "ATS Portal",
+        source_url: j.source_url || "",
+        status: "ready_to_send",
+        match_score: j.match_score || 80,
+        matched_skills: Array.isArray(j.matched_skills || jd.matched_skills) ? (j.matched_skills || jd.matched_skills) : [],
+        posted_at: j.posted_at || jd.posted_at || "",
+        posted_ts: postedTs,
+        freshness_label: j.freshness_label || jd.freshness_label || "",
+        notes: j.notes || j.snippet || "",
+        created_at: new Date().toISOString(),
+        details: {
+          source: j.source || jd.source || "ATS Portal",
+          matched_skills: Array.isArray(j.matched_skills || jd.matched_skills) ? (j.matched_skills || jd.matched_skills) : [],
+          reasons: Array.isArray(j.reasons || jd.reasons) ? (j.reasons || jd.reasons) : [],
+          posted_at: j.posted_at || jd.posted_at || "",
+          posted_ts: postedTs,
+          freshness_label: j.freshness_label || jd.freshness_label || "",
+          india_match: Boolean(j.india_match ?? jd.india_match),
+          application_email: appEmail,
+          referral_leads: refLeads,
+          referral_drafts: refDrafts,
+          referral_draft: jd.referral_draft || j.referral_draft || refDrafts[0] || null,
+        },
+      };
+    });
+
+  const handleSaveAiKeys = ({ geminiKey, groqKey, providerPref }) => {
+    if (geminiKey !== undefined) {
+      const cleanG = geminiKey.trim();
+      setSessionGeminiKey(cleanG);
+      setHasGeminiKey(Boolean(cleanG));
+    }
+    if (groqKey !== undefined) {
+      setSessionGroqKey(groqKey.trim());
+    }
+    if (providerPref) {
+      setAiProviderPref(providerPref);
+    }
+    setChatNotice("Updated session AI model configuration (stored strictly in browser memory).");
+  };
+
+  const handleRunAiAgentWish = async (wishText) => {
+    const res = await apiFetch("/api/ai/agent", {
+      method: "POST",
+      body: JSON.stringify({
+        message: wishText,
+        profile: { ...browserState.profile, ...profileForm },
+        jobs: (jobData.jobs || []).slice(0, 15),
+        history: (messages || []).slice(-8).map((m) => ({ role: m.role, content: m.content })),
+        boards: (browserState.companyBoards || []).filter((b) => b.enabled),
+        gemini_api_key: sessionGeminiKey,
+        groq_api_key: sessionGroqKey,
+        preferred_provider: aiProviderPref,
+      }),
+    });
+
+    if (Array.isArray(res.actions?.add_jobs) && res.actions.add_jobs.length > 0 && user?.authProvider === "browser") {
+      const incoming = normalizeAgentJobs(res.actions.add_jobs);
+      const existingJobs = browserState.jobs || [];
+      const keys = new Set(incoming.map((j) => (j.source_url || `${j.title}::${j.company}`).toLowerCase()));
+      const kept = existingJobs.filter((j) => !keys.has((j.source_url || `${j.title}::${j.company}`).toLowerCase()));
+      const next = { ...browserState, jobs: [...incoming, ...kept] };
+      setBrowserState(next);
+      syncFromBrowserState(next);
+      setJobNotice(`Career AI Agents queued ${incoming.length} role(s) into Ready to send.`);
+    }
+    return res;
+  };
+
+  const handleTailorJob = async (job) => {
+    return await apiFetch("/api/ai/tailor-job", {
+      method: "POST",
+      body: JSON.stringify({
+        title: job.title || "Open Role",
+        company: job.company || "Hiring Team",
+        location: job.location || "India / Remote",
+        source_url: job.source_url || "",
+        snippet: job.notes || "",
+        profile: { ...browserState.profile, ...profileForm },
+      }),
+    });
+  };
+
   const handleSend = async (override) => {
     const text = (override ?? input).trim();
     if (!text || sending) return;
     setSending(true);
     setInput("");
+    setChatNotice("");
     try {
       if (user?.authProvider === "browser") {
         const userMsg = {
@@ -442,35 +543,83 @@ export default function App() {
           content: text,
           created_at: new Date().toISOString(),
         };
-        const res = await executeWishCommand(text, {
-          profile: browserState.profile,
-          companyBoards: browserState.companyBoards,
-        });
+        let botReply = "";
+        let traceText = "";
+        let providerLabel = "Live Tool-Use Career Agents";
+        let mergedJobs = browserState.jobs || [];
+        let updatedBoards = browserState.companyBoards;
+        let updatedProfile = browserState.profile;
+        let updatedInterview = browserState.interviewSession;
+        let updatedDeck = browserState.pitchDeck;
+        let traceEntries = [];
+
+        try {
+          const localIntent = await executeWishCommand(text, {
+            profile: { ...browserState.profile, ...profileForm },
+            companyBoards: browserState.companyBoards,
+          });
+          if (localIntent.actions?.addBoard) updatedBoards = [localIntent.actions.addBoard, ...(updatedBoards || [])];
+          if (localIntent.actions?.updateProfile) updatedProfile = { ...updatedProfile, ...localIntent.actions.updateProfile };
+          if (localIntent.actions?.setInterviewSession) updatedInterview = localIntent.actions.setInterviewSession;
+          if (localIntent.actions?.setPitchDeck) updatedDeck = localIntent.actions.setPitchDeck;
+
+          const aiRes = await apiFetch("/api/ai/agent", {
+            method: "POST",
+            body: JSON.stringify({
+              message: text,
+              profile: { ...browserState.profile, ...profileForm },
+              jobs: mergedJobs.slice(0, 15),
+              history: (messages || []).slice(-8).map((m) => ({ role: m.role, content: m.content })),
+              boards: (updatedBoards || []).filter((b) => b.enabled),
+              gemini_api_key: sessionGeminiKey,
+              groq_api_key: sessionGroqKey,
+              preferred_provider: aiProviderPref,
+            }),
+          });
+          botReply = aiRes.reply || localIntent.summary;
+          providerLabel = aiRes.provider || providerLabel;
+          traceEntries = aiRes.tool_trace || localIntent.trace || [];
+          traceText = traceEntries.map((t) => `[${t.agent}] ${t.summary || t.detail}`).join("\n");
+
+          if (Array.isArray(aiRes.actions?.add_jobs) && aiRes.actions.add_jobs.length > 0) {
+            const incoming = normalizeAgentJobs(aiRes.actions.add_jobs);
+            const keys = new Set(incoming.map((j) => (j.source_url || `${j.title}::${j.company}`).toLowerCase()));
+            const kept = mergedJobs.filter((j) => !keys.has((j.source_url || `${j.title}::${j.company}`).toLowerCase()));
+            mergedJobs = [...incoming, ...kept];
+            setChatNotice(`Queued ${incoming.length} live job card(s) into Job Pipeline -> Ready to send.`);
+          }
+        } catch {
+          const fallbackRes = await executeWishCommand(text, {
+            profile: { ...browserState.profile, ...profileForm },
+            companyBoards: browserState.companyBoards,
+          });
+          botReply = fallbackRes.summary;
+          traceEntries = fallbackRes.trace || [];
+          traceText = traceEntries.map((t) => `[${t.agent}] ${t.detail}`).join("\n");
+          providerLabel = "Offline Workspace Router";
+        }
+
         const botMsg = {
           id: `a-${Date.now() + 1}`,
           role: "assistant",
-          agent_name: "Wish Commander",
-          content: res.summary,
-          thinking_trace: res.trace.map((t) => `[${t.agent}] ${t.detail}`).join("\n"),
+          agent_name: providerLabel,
+          content: botReply,
+          thinking_trace: traceText,
           created_at: new Date().toISOString(),
         };
         const nextState = {
           ...browserState,
           messages: [...(browserState.messages || []), userMsg, botMsg],
-          companyBoards: res.actions.addBoard
-            ? [res.actions.addBoard, ...(browserState.companyBoards || [])]
-            : browserState.companyBoards,
-          profile: res.actions.updateProfile
-            ? { ...browserState.profile, ...res.actions.updateProfile }
-            : browserState.profile,
-          interviewSession: res.actions.setInterviewSession || browserState.interviewSession,
-          pitchDeck: res.actions.setPitchDeck || browserState.pitchDeck,
+          jobs: mergedJobs,
+          companyBoards: updatedBoards,
+          profile: updatedProfile,
+          interviewSession: updatedInterview,
+          pitchDeck: updatedDeck,
           agentLogs: [
-            { id: `log-${Date.now()}`, wish: text, summary: res.summary, trace: res.trace, created_at: new Date().toISOString() },
+            { id: `log-${Date.now()}`, wish: text, summary: botReply.slice(0, 260), trace: traceEntries, created_at: new Date().toISOString() },
             ...(browserState.agentLogs || []).slice(0, 29),
           ],
         };
-        if (res.actions.exportBackup) exportWorkspaceJson(nextState);
         setBrowserState(nextState);
         syncFromBrowserState(nextState);
         return;
@@ -858,13 +1007,16 @@ export default function App() {
     setBrowsing(true);
     setBrowserNotice("");
     try {
-      const res = await apiFetch("/api/browser/search", {
+      const endpoint = user?.authProvider === "browser" ? "/api/ai/search" : "/api/browser/search";
+      const res = await apiFetch(endpoint, {
         method: "POST",
         body: JSON.stringify({ query: query.trim(), max_results: 6 }),
       });
       setSearchResults(res);
       setBrowserNotice(`Found ${(res.results || []).length} live web result(s) for "${query.trim()}".`);
       await loadAll();
+    } catch (err) {
+      setBrowserNotice(err?.message || "Web search failed.");
     } finally {
       setBrowsing(false);
     }
@@ -880,15 +1032,23 @@ export default function App() {
     setPageAnswer(null);
     setConfirmL3(false);
     try {
-      const res = await apiFetch("/api/browser/browse", { method: "POST", body: JSON.stringify({ url: target }) });
-      setBrowseResult(res);
+      const endpoint = user?.authProvider === "browser" ? "/api/ai/browse" : "/api/browser/browse";
+      const res = await apiFetch(endpoint, { method: "POST", body: JSON.stringify({ url: target }) });
+      const normalized = {
+        ...res,
+        url: res.url || res.final_url || target,
+        summary: res.summary || res.cleanText || "",
+      };
+      setBrowseResult(normalized);
       const init = {};
-      (res.fields || []).forEach((f) => {
+      (normalized.fields || []).forEach((f) => {
         init[f.selector] = "";
       });
       setFormValues(init);
-      setBrowserNotice(`Loaded ${res.page_title} · ${(res.fields || []).length} form field(s) detected.`);
+      setBrowserNotice(`Loaded ${normalized.page_title} · ${(normalized.fields || []).length} form field(s) detected.`);
       await loadAll();
+    } catch (err) {
+      setBrowserNotice(err?.message || "Could not load this URL.");
     } finally {
       setBrowsing(false);
     }
@@ -898,6 +1058,21 @@ export default function App() {
     if (!browseResult || !question.trim() || askingPage) return;
     setAskingPage(true);
     try {
+      if (user?.authProvider === "browser") {
+        const res = await apiFetch("/api/ai/agent", {
+          method: "POST",
+          body: JSON.stringify({
+            message: `Answer this question using the loaded webpage (${browseResult.url} — ${browseResult.page_title}): ${question.trim()}\n\nWebpage content:\n${(browseResult.summary || browseResult.cleanText || "").slice(0, 5000)}`,
+            profile: { ...browserState.profile, ...profileForm },
+            jobs: (jobData.jobs || []).slice(0, 10),
+            gemini_api_key: sessionGeminiKey,
+            groq_api_key: sessionGroqKey,
+            preferred_provider: aiProviderPref,
+          }),
+        });
+        setPageAnswer({ answer: res.reply, provider: res.provider });
+        return;
+      }
       const res = await apiFetch("/api/browser/ask", {
         method: "POST",
         body: JSON.stringify({
@@ -907,6 +1082,8 @@ export default function App() {
         }),
       });
       setPageAnswer(res);
+    } catch (err) {
+      setBrowserNotice(err?.message || "Page Copilot query failed.");
     } finally {
       setAskingPage(false);
     }
@@ -929,6 +1106,17 @@ export default function App() {
 
   const handleFillForm = async (submit) => {
     if (!browseResult || filling) return;
+    if (user?.authProvider === "browser") {
+      if (submit && !confirmL3) {
+        setBrowserNotice("Enable Level 3 confirmation checkbox before submitting forms.");
+        return;
+      }
+      const filledCount = Object.values(formValues).filter((v) => String(v || "").trim()).length;
+      setBrowserNotice(
+        `Matched ${filledCount} non-password field(s) in preview. Open ${browseResult.url} directly and use the 1-Click Bookmarklet in Command OS -> Auto-Fill to fill & submit under your session.`
+      );
+      return;
+    }
     setFilling(true);
     try {
       const res = await apiFetch("/api/browser/fill-form", {
@@ -946,6 +1134,8 @@ export default function App() {
           : `Level 2 preview: filled ${res.filled_fields.length} field(s) safely.`
       );
       await loadAll();
+    } catch (err) {
+      setBrowserNotice(err?.message || "Form action failed.");
     } finally {
       setFilling(false);
     }
@@ -1091,6 +1281,15 @@ export default function App() {
 
   const handleReferralStatus = async (refId, status) => {
     try {
+      if (user?.authProvider === "browser") {
+        const next = {
+          ...browserState,
+          referrals: (browserState.referrals || []).map((r) => (r.id === refId ? { ...r, status } : r)),
+        };
+        setBrowserState(next);
+        syncFromBrowserState(next);
+        return;
+      }
       await apiFetch(`/api/jobs/referrals/${refId}`, { method: "PATCH", body: JSON.stringify({ status }) });
       await loadAll();
     } catch (err) {
@@ -1177,13 +1376,47 @@ export default function App() {
   const handleReadySendEmail = async (payload) => {
     try {
       if (user?.authProvider === "browser") {
-        openMailtoDraft(payload.to_email || "", payload.subject || "", payload.body || "");
+        const hasCreds = Boolean(
+          payload.gmail_access_token?.trim() || (payload.smtp_email?.trim() && payload.smtp_password?.trim())
+        );
+        const res = await apiFetch("/api/jobs/public-send", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        const targetJob = (browserState.jobs || []).find((j) => j.id === payload.job_id);
+        let nextReferrals = browserState.referrals || [];
+        if (payload.kind === "referral" && targetJob) {
+          const refEntry = {
+            id: `ref-${Date.now()}`,
+            company: targetJob.company,
+            role_title: targetJob.title,
+            referrer_name: payload.referrer_name || `${targetJob.company} Insider`,
+            status: res.sent ? "sent" : "drafted",
+            created_at: new Date().toISOString(),
+          };
+          nextReferrals = [refEntry, ...nextReferrals];
+        }
+        if (!hasCreds && !payload.to_email?.trim() && payload.kind === "application") {
+          navigator.clipboard?.writeText(payload.body || "");
+        }
         if (payload.job_id) {
           const nextStatus = payload.kind === "referral" ? "referral_sent" : "applied";
-          await handleJobStatus(payload.job_id, nextStatus);
+          const nextState = {
+            ...browserState,
+            referrals: nextReferrals,
+            jobs: (browserState.jobs || []).map((j) => (j.id === payload.job_id ? { ...j, status: nextStatus } : j)),
+          };
+          setBrowserState(nextState);
+          syncFromBrowserState(nextState);
         }
-        setJobNotice("Opened your email client with the tailored draft (review & press Send).");
-        return { sent: false, status: "mailto_opened" };
+        setJobNotice(
+          res.sent
+            ? `Sent (${res.status}) directly to ${res.to_email}.`
+            : payload.kind === "referral" && !payload.to_email?.trim()
+            ? "Referral note copied — send to your selected insider on LinkedIn."
+            : res.detail || "Opened Gmail compose with your tailored draft."
+        );
+        return res;
       }
       const res = await apiFetch("/api/jobs/ready-send", {
         method: "POST",
@@ -1640,6 +1873,11 @@ export default function App() {
       chatNotice={chatNotice}
       llmMode={llmMode}
       hasGeminiKey={hasGeminiKey}
+      hasGroqKey={Boolean(sessionGroqKey)}
+      aiProviderPref={aiProviderPref}
+      onSaveAiKeys={handleSaveAiKeys}
+      onRunAiAgentWish={handleRunAiAgentWish}
+      onTailorJob={handleTailorJob}
       onChangeLlmMode={handleLlmModeChange}
       onSaveGeminiKey={handleSaveGeminiKey}
       handleFileUpload={handleFileUpload}

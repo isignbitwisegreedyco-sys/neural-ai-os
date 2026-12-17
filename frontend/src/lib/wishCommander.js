@@ -118,6 +118,7 @@ export function buildApplicationDraft(job, profile) {
   const toEmail = job.contact_email || "";
   return {
     to_email: toEmail,
+    recipient_email: toEmail,
     subject,
     body,
     mailto_url: buildMailtoUrl(toEmail, subject, body),
@@ -512,22 +513,15 @@ export async function executeWishCommand(wishText, context) {
     };
   }
 
-  // 8. General multi-agent guidance
+  // 8. Route general/open-ended wishes to real backend Career AI Agents
+  actions.delegateToAi = true;
   trace.push({
     agent: "commander",
     status: "done",
-    detail: "Matched wish to multi-agent command suggestions.",
+    detail: "Routing wish to live Career AI Agents & tools.",
   });
   return {
-    summary:
-      `Got your wish: "${wish}". Try one of these instant multi-agent commands:\n` +
-      `• "Hunt React Python jobs" — activates 24+ boards + Radar + Apply & Referral drafts\n` +
-      `• "Add board Razorpay" or "Add board lever:cred" — expands your company boards\n` +
-      `• "Start mock interview for Stripe" — launches interactive AI Interview Partner\n` +
-      `• "Build pitch deck for Groww" — generates a 5-slide full-screen candidate pitch\n` +
-      `• "Open radar" — opens LinkedIn/Naukri/X/Instagram Radar + Post Parser\n` +
-      `• "Portal sign in & auto fill" — opens the 1-Click Portal Tracker & Auto-Fill Bookmarklet\n` +
-      `• "Export backup" — downloads your full workspace JSON`,
+    summary: `Routing "${wish}" to live Career AI Agents...`,
     trace,
     actions,
   };

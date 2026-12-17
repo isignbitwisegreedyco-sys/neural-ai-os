@@ -1,0 +1,216 @@
+import json
+import os
+import sys
+import unittest
+from unittest.mock import patch
+
+TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
+BACKEND_DIR = os.path.dirname(TESTS_DIR)
+for p in (BACKEND_DIR, TESTS_DIR):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from test_public_security import _asgi_request
+
+
+class AiAgentAndPublicFixesTests(unittest.TestCase):
+    def test_zero_key_agent_executes_job_scout_url_inspect_and_referrers_without_sqlite(self):
+        with patch.dict(
+            os.environ,
+            {
+                "SUPABASE_URL": "https://demo.supabase.co",
+                "SUPABASE_ANON_KEY": "anon-public-key",
+                "VERCEL": "1",
+            },
+            clear=False,
+        ):
+            import main
+
+            mock_hunt = {
+                "jobs": [
+                    {
+                        "id": "hunt-1",
+                        "title": "Backend Engineer",
+                        "company": "Razorpay",
+                        "location": "Bengaluru, India",
+                        "source": "Company Portal (Greenhouse)",
+                        "source_url": "https://boards.greenhouse.io/razorpay/jobs/1",
+                        "status": "ready_to_send",
+                        "match_score": 92,
+                        "freshness_label": "Fresh · 4h ago",
+                        "posted_ts": 1797500000,
+                        "details": {
+                            "source": "Company Portal (Greenhouse)",
+                            "matched_skills": ["Python", "FastAPI"],
+                            "application_email": {
+                                "recipient_email": "",
+                                "subject": "Application: Backend Engineer at Razorpay",
+                                "body": "Hi Razorpay Hiring Team...",
+                            },
+                            "referral_leads": [{"name": "Razorpay Insider"}],
+                            "referral_drafts": [{"referrer_name": "Razorpay Insider", "body": "Hi..."}],
+                        },
+                    }
+                ],
+                "total_discovered": 1,
+                "sources_scanned": ["Razorpay (Greenhouse)"],
+                "evidence": {"skills": ["Python", "FastAPI"]},
+            }
+
+            with patch("agents.career_ai_agent.run_public_job_hunt", return_value=mock_hunt):
+                status, body, _ = _asgi_request(
+                    main.app,
+                    "POST",
+                    "/api/ai/agent",
+                    json_body={
+                        "message": "Find Python FastAPI jobs at Razorpay",
+                        "profile": {
+                            "candidate_name": "Ankush Sharma",
+                            "target_role": "Backend Engineer",
+                            "skills_summary": "Python, FastAPI, React",
+                            "resume_text": "Built Python FastAPI APIs and React frontends.",
+                        },
+                    },
+                )
+            self.assertEqual(status, 200, body)
+            self.assertIn("Razorpay", body["reply"])
+            self.assertEqual(len(body["actions"]["add_jobs"]), 1)
+            self.assertTrue(any(t["tool"] == "job_scout" for t in body["tool_trace"]))
+
+            fake_page = {
+                "final_url": "https://boards.greenhouse.io/stripe/jobs/999",
+                "page_title": "Senior Backend Engineer — Stripe",
+                "cleanText": "Requirements: Python, FastAPI, PostgreSQL, Kubernetes, distributed systems.",
+                "fields": [],
+                "links": [],
+                "hasPassword": False,
+                "hasCaptcha": False,
+            }
+            with patch("agents.career_ai_agent.inspect_public_url", return_value=fake_page):
+                status2, body2, _ = _asgi_request(
+                    main.app,
+                    "POST",
+                    "/api/ai/agent",
+                    json_body={
+                        "message": "Inspect https://boards.greenhouse.io/stripe/jobs/999 and check missing skills",
+                        "profile": {
+                            "candidate_name": "Ankush Sharma",
+                            "skills_summary": "Python, FastAPI, React",
+                            "resume_text": "Built Python FastAPI microservices at scale.",
+                        },
+                    },
+                )
+            self.assertEqual(status2, 200, body2)
+            self.assertTrue(any(t["tool"] == "url_inspector" for t in body2["tool_trace"]))
+            self.assertIn("Kubernetes", body2["reply"])
+            self.assertEqual(len(body2["actions"]["add_jobs"]), 1)
+
+            status_ssrf, body_ssrf, _ = _asgi_request(
+                main.app,
+                "POST",
+                "/api/ai/agent",
+                json_body={"message": "Inspect http://169.254.169.254/latest/meta-data/"},
+            )
+            self.assertEqual(status_ssrf, 200, body_ssrf)
+            self.assertIn("blocked", json.dumps(body_ssrf).lower())
+
+            with patch(
+                "agents.career_ai_agent.find_company_referrers",
+                return_value=[{"company": "Figma", "name": "Dev at Figma", "email": "", "profile_or_post_url": "https://linkedin.com/in/dev", "reason": "Alumni match"}],
+            ):
+                status_ref, body_ref, _ = _asgi_request(
+                    main.app,
+                    "POST",
+                    "/api/ai/agent",
+                    json_body={
+                        "message": "Find referrals at Figma for Backend Engineer",
+                        "profile": {"candidate_name": "Ankush Sharma", "college": "IIT Kanpur", "skills_summary": "Python"},
+                    },
+                )
+            self.assertEqual(status_ref, 200, body_ref)
+            self.assertTrue(any(t["tool"] == "referrer_finder" for t in body_ref["tool_trace"]))
+            self.assertIn("Figma", body_ref["reply"])
+
+    def test_ephemeral_groq_and_gemini_keys_ground_responses_and_never_leak(self):
+        with patch.dict(os.environ, {"SUPABASE_URL": "https://demo.supabase.co", "SUPABASE_ANON_KEY": "anon"}, clear=False):
+            import main
+
+            with patch("agents.career_ai_agent._call_groq_chat", return_value={"model": "llama-3.3-70b-versatile", "reply": "Custom Groq tailored advice for Razorpay."}):
+                status, body, _ = _asgi_request(
+                    main.app,
+                    "POST",
+                    "/api/ai/agent",
+                    json_body={
+                        "message": "How should I pitch my distributed system project to Razorpay?",
+                        "groq_api_key": "gsk_ephemeral_secret_123",
+                        "profile": {"candidate_name": "Ankush", "resume_text": "Built distributed system in Python."},
+                    },
+                )
+            self.assertEqual(status, 200, body)
+            self.assertIn("Groq", body["provider"])
+            self.assertIn("Razorpay", body["reply"])
+            self.assertNotIn("gsk_ephemeral_secret_123", json.dumps(body))
+
+            with patch("agents.career_ai_agent._call_gemini_chat", return_value={"model": "gemini-2.5-flash", "reply": "Gemini 2.5 Flash resume bullet upgrade."}):
+                status_g, body_g, _ = _asgi_request(
+                    main.app,
+                    "POST",
+                    "/api/ai/agent",
+                    json_body={
+                        "message": "Rewrite my resume bullet for impact.",
+                        "gemini_api_key": "AIza_ephemeral_secret_456",
+                        "profile": {"candidate_name": "Ankush", "resume_text": "Built FastAPI service."},
+                    },
+                )
+            self.assertEqual(status_g, 200, body_g)
+            self.assertIn("Gemini", body_g["provider"])
+            self.assertNotIn("AIza_ephemeral_secret_456", json.dumps(body_g))
+
+    def test_tailor_job_and_public_send_work_statelessly(self):
+        with patch.dict(os.environ, {"SUPABASE_URL": "https://demo.supabase.co", "SUPABASE_ANON_KEY": "anon"}, clear=False):
+            import main
+
+            st, bd, _ = _asgi_request(
+                main.app,
+                "POST",
+                "/api/ai/tailor-job",
+                json_body={
+                    "title": "Staff Backend Engineer",
+                    "company": "Swiggy",
+                    "location": "Bengaluru",
+                    "snippet": "Needs Python, FastAPI, PostgreSQL, Redis, Kubernetes, microservices.",
+                    "profile": {
+                        "candidate_name": "Ankush Sharma",
+                        "skills_summary": "Python, FastAPI, PostgreSQL",
+                        "resume_text": "Built a distributed task orchestrator reducing latency by 45% in Python and FastAPI.",
+                    },
+                },
+            )
+            self.assertEqual(st, 200, bd)
+            self.assertIn("Python", bd["matched_skills"])
+            self.assertIn("Kubernetes", bd["missing_skills"])
+            self.assertTrue(len(bd["tailored_bullets"]) >= 2)
+            self.assertIn("Swiggy", bd["cover_letter"])
+            self.assertTrue(len(bd["interview_questions"]) >= 3)
+
+            st_block, _, _ = _asgi_request(
+                main.app,
+                "POST",
+                "/api/jobs/public-send",
+                json_body={"to_email": "hr@acme.com", "subject": "Hi", "body": "Body", "confirm_level3": False},
+            )
+            self.assertEqual(st_block, 403)
+
+            st_ok, bd_ok, _ = _asgi_request(
+                main.app,
+                "POST",
+                "/api/jobs/public-send",
+                json_body={"to_email": "hr@acme.com", "subject": "Hi", "body": "Body", "confirm_level3": True},
+            )
+            self.assertEqual(st_ok, 200, bd_ok)
+            self.assertFalse(bd_ok["sent"])
+            self.assertIn("mail.google.com", bd_ok["compose_url"])
+
+
+if __name__ == "__main__":
+    unittest.main()

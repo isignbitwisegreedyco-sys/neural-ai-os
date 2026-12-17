@@ -84,6 +84,7 @@ export default function JobHunterWorkspace({
   onStartJobInterview,
   onStartJobDeck,
   onOpenAutofillVault,
+  onTailorJob,
 }) {
   const [jobSubTab, setJobSubTab] = useState("ready");
   const [showAddJob, setShowAddJob] = useState(false);
@@ -93,6 +94,8 @@ export default function JobHunterWorkspace({
   const [sendingKey, setSendingKey] = useState("");
   const [confirmL3Send, setConfirmL3Send] = useState(false);
   const [localError, setLocalError] = useState("");
+  const [tailorByJob, setTailorByJob] = useState({});
+  const [tailoringId, setTailoringId] = useState("");
 
   // Per-job editable apply + referral state (works for both UUID cloud jobs & SQLite jobs)
   const [pairOverrides, setPairOverrides] = useState({});
@@ -143,12 +146,18 @@ export default function JobHunterWorkspace({
   const getPairState = (job) => {
     const base = extractJobDetails(job);
     const over = pairOverrides[job.id] || {};
-    const appEmail = over.application_email || base.application_email || {
-      recipient_email: "",
-      subject: `Application: ${job.title} at ${job.company}`,
-      body: `Hi ${job.company} Hiring Team,\n\nI am applying for ${job.title} (${job.location}). Please find my resume attached.\n\nBest regards,\n${profileForm.candidate_name || user?.name || "Applicant"}`,
-      portal_url: job.source_url || "",
-    };
+    const rawEmail = over.application_email || base.application_email;
+    const appEmail = rawEmail
+      ? {
+          ...rawEmail,
+          recipient_email: rawEmail.recipient_email || rawEmail.to_email || "",
+        }
+      : {
+          recipient_email: "",
+          subject: `Application: ${job.title} at ${job.company}`,
+          body: `Hi ${job.company} Hiring Team,\n\nI am applying for ${job.title} (${job.location}). Please find my resume attached.\n\nBest regards,\n${profileForm.candidate_name || user?.name || "Applicant"}`,
+          portal_url: job.source_url || "",
+        };
     const refDrafts = over.referral_drafts || base.referral_drafts || [];
     const refLeads = over.referral_leads || base.referral_leads || [];
     const refIdx = selectedRefIndex[job.id] || 0;
@@ -232,6 +241,7 @@ export default function JobHunterWorkspace({
         confirm_level3: confirmL3Send,
         job_id: String(job.id),
         kind,
+        referrer_name: currentRef.referrer_name || "",
         gmail_access_token: gmailToken,
         smtp_email: smtpEmail,
         smtp_password: smtpPassword,
@@ -248,6 +258,22 @@ export default function JobHunterWorkspace({
       setLocalError(err?.message || "Failed to send email.");
     } finally {
       setSendingKey("");
+    }
+  };
+
+  const handleRunTailor = async (job) => {
+    if (!onTailorJob || tailoringId) return;
+    setLocalError("");
+    setTailoringId(job.id);
+    try {
+      const analysis = await onTailorJob(job);
+      if (analysis) {
+        setTailorByJob((prev) => ({ ...prev, [job.id]: analysis }));
+      }
+    } catch (err) {
+      setLocalError(err?.message || "Could not analyze resume vs job description.");
+    } finally {
+      setTailoringId("");
     }
   };
 
@@ -615,6 +641,17 @@ export default function JobHunterWorkspace({
                           <Presentation className="h-3 w-3" /> Pitch Deck
                         </button>
                       )}
+                      {onTailorJob && (
+                        <button
+                          type="button"
+                          disabled={tailoringId === job.id}
+                          onClick={() => handleRunTailor(job)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-semibold"
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          {tailoringId === job.id ? "Analyzing JD..." : "AI Tailor & Gaps"}
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={!confirmL3Send || sendingKey !== ""}
@@ -758,6 +795,75 @@ export default function JobHunterWorkspace({
                       </div>
                     </div>
                   </div>
+
+                  {tailorByJob[job.id] && (
+                    <div className="p-4 rounded-2xl bg-indigo-50/60 border border-indigo-200 space-y-3 text-xs fade-up">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 font-extrabold text-indigo-950">
+                          <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
+                          <span>AI Resume Tailor &amp; JD Gap Analysis ({tailorByJob[job.id].match_score}% Match)</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setTailorByJob((prev) => {
+                              const cp = { ...prev };
+                              delete cp[job.id];
+                              return cp;
+                            })
+                          }
+                          className="text-indigo-700 hover:text-indigo-950"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {(tailorByJob[job.id].matched_skills || []).map((s) => (
+                          <span key={s} className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                            Matched: {s}
+                          </span>
+                        ))}
+                        {(tailorByJob[job.id].missing_skills || []).map((s) => (
+                          <span key={s} className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
+                            Gap / Prep: {s}
+                          </span>
+                        ))}
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="font-bold text-indigo-900">Tailored Resume Bullets</div>
+                        <ul className="list-disc pl-4 space-y-1 text-slate-700">
+                          {(tailorByJob[job.id].tailored_bullets || []).map((b, i) => (
+                            <li key={i}>{b}</li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateAppField(job, "body", tailorByJob[job.id].cover_letter || appEmail.body)
+                          }
+                          className="px-3 py-1.5 rounded-xl bg-[#0F172A] text-white text-[11px] font-semibold"
+                        >
+                          Use Tailored Cover Letter Above
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            navigator.clipboard?.writeText(
+                              (tailorByJob[job.id].tailored_bullets || []).map((b) => `- ${b}`).join("\n")
+                            )
+                          }
+                          className="px-3 py-1.5 rounded-xl bg-white border border-indigo-200 text-indigo-900 text-[11px] font-semibold"
+                        >
+                          Copy Resume Bullets
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </article>
               );
             })

@@ -58,6 +58,7 @@ export default function CommandCenterTab({
   activeResumeName = "",
   autoFillNotice = "",
   onUploadResume,
+  onRunAiAgentWish,
   onAddBoard,
   onToggleBoard,
   onRemoveBoard,
@@ -158,6 +159,24 @@ export default function CommandCenterTab({
       if (res.actions?.navigateTab) onNavigateTab?.(res.actions.navigateTab);
       if (res.actions?.triggerJobHunt) {
         await onTriggerJobHunt?.();
+      } else if (res.actions?.delegateToAi && onRunAiAgentWish) {
+        try {
+          const aiRes = await onRunAiAgentWish(cmd);
+          if (aiRes) {
+            setLastResult({
+              summary: aiRes.reply || res.summary,
+              provider: aiRes.provider || "",
+              trace: (aiRes.tool_trace || []).map((t) => ({
+                agent: t.agent,
+                status: t.status,
+                detail: t.summary || t.detail || "",
+              })),
+              actions: aiRes.actions || {},
+            });
+          }
+        } catch {
+          // Keep router summary cleanly if agent request is unavailable
+        }
       }
     } finally {
       setRunningWish(false);
@@ -323,15 +342,26 @@ export default function CommandCenterTab({
         {lastResult && (
           <div className="rounded-2xl bg-white/8 border border-white/12 p-4 space-y-2.5 text-xs">
             <div className="text-stone-100 whitespace-pre-wrap leading-relaxed">{lastResult.summary}</div>
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {(lastResult.trace || []).map((t, i) => (
-                <span
-                  key={i}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-200 text-[10px] font-semibold"
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex flex-wrap gap-1.5">
+                {(lastResult.trace || []).map((t, i) => (
+                  <span
+                    key={i}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-200 text-[10px] font-semibold"
+                  >
+                    <Check className="h-3 w-3" /> {t.agent}: {t.detail}
+                  </span>
+                ))}
+              </div>
+              {onNavigateTab && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab("chat")}
+                  className="shrink-0 px-3 py-1 rounded-full bg-white/15 hover:bg-white/25 text-white text-[10px] font-bold transition"
                 >
-                  <Check className="h-3 w-3" /> {t.agent}: {t.detail}
-                </span>
-              ))}
+                  Open AI Agents Chat →
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -490,7 +520,9 @@ export default function CommandCenterTab({
                     type="button"
                     onClick={() =>
                       onOpenMailto?.(
-                        parsedPreview.details?.application_email?.to_email || "",
+                        parsedPreview.details?.application_email?.recipient_email ||
+                          parsedPreview.details?.application_email?.to_email ||
+                          "",
                         parsedPreview.details?.application_email?.subject || "",
                         parsedPreview.details?.application_email?.body || ""
                       )

@@ -62,48 +62,56 @@
       "id": "linkedin-posts",
       "name": "LinkedIn Hiring Posts",
       "badge": "Hidden Roles",
+      "why": "Finds hiring managers & engineers sharing openings directly in posts past 7 days.",
       "template": "site:linkedin.com/posts (\"we're hiring\" OR \"hiring\" OR \"send your resume\" OR \"DM me\") \"{role}\" \"{location}\""
     },
     {
       "id": "naukri-fresh",
       "name": "Naukri Live Listings",
       "badge": "India Portal",
+      "why": "Searches recent Naukri India openings aligned with your role & city.",
       "template": "site:naukri.com \"{role}\" \"{location}\""
     },
     {
       "id": "x-founders",
       "name": "X / Twitter Founder Posts",
       "badge": "First-5 Window",
+      "why": "Surfaces founder & engineering lead tweets before jobs hit crowded aggregators.",
       "template": "site:x.com (\"we're hiring\" OR \"hiring\" OR \"DM me\") \"{role}\" \"{location}\""
     },
     {
       "id": "instagram-hiring",
       "name": "Instagram Hiring Posts",
       "badge": "Social Radar",
+      "why": "Uncovers studio, creator & startup hiring calls posted on Instagram.",
       "template": "site:instagram.com (\"we are hiring\" OR \"hiring now\" OR \"send your resume\") \"{role}\" \"{location}\""
     },
     {
       "id": "wellfound-startups",
       "name": "Wellfound Startups",
       "badge": "Startups",
+      "why": "Locates early-stage & funded startup roles open to direct outreach.",
       "template": "site:wellfound.com/jobs \"{role}\" \"{location}\""
     },
     {
       "id": "internshala-india",
       "name": "Internshala Roles",
       "badge": "Early Career",
+      "why": "Surfaces Indian internships and fresher roles matching your skills.",
       "template": "site:internshala.com \"{role}\" \"{location}\""
     },
     {
       "id": "ats-xray",
       "name": "Direct ATS X-Ray (Greenhouse/Lever/Ashby/Workday)",
       "badge": "Direct Apply",
+      "why": "Targets official company ATS portals directly across Greenhouse, Lever, Ashby & Workday.",
       "template": "(site:boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.ashbyhq.com OR site:myworkdayjobs.com) \"{role}\" \"{location}\""
     },
     {
       "id": "linkedin-referrals",
       "name": "LinkedIn Warm Referrers",
       "badge": "Referrals",
+      "why": "Finds employees actively offering referrals on LinkedIn so you apply with a champion.",
       "template": "site:linkedin.com/posts (\"happy to refer\" OR \"can refer\" OR \"#referral\") \"{role}\" \"{location}\""
     }
   ]

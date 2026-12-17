@@ -45,24 +45,24 @@ import {
 
 const NAV_ITEMS = [
   { id: "command", label: "Command OS", icon: Sparkles },
+  { id: "chat", label: "AI Agents", icon: MessageSquare },
   { id: "jobs", label: "Job Pipeline", icon: Briefcase },
-  { id: "chat", label: "AI Chat", icon: MessageSquare },
   { id: "browser", label: "AI Browser", icon: Globe },
   { id: "skills", label: "Skills & Learn", icon: Brain },
   { id: "code", label: "Code & Evolve", icon: Code2 },
 ];
 
 const LLM_MODES = [
-  { id: "auto", label: "Auto" },
-  { id: "ollama", label: "Llama" },
+  { id: "auto", label: "Auto Tools" },
   { id: "gemini", label: "Gemini" },
+  { id: "groq", label: "Groq" },
 ];
 
 const STARTER_PROMPTS = [
-  "Search the web for top AI agent frameworks in 2026",
-  "Write a clean Python script to parse JSON and compute summary stats",
-  "Create skill for Commercial SaaS Pricing & GTM Strategy",
-  "Browse httpbin.org/forms/post and learn its form structure",
+  "Find Python & React roles at Razorpay or Stripe and queue drafts",
+  "Find warm referrers & insiders at Figma for Software Engineer",
+  "Tailor my resume bullets and cover letter to my shortlisted role",
+  "Research 2026 hiring loops & salary benchmarks for Backend Engineer India",
 ];
 
 export default function WorkspaceApp({
@@ -138,6 +138,11 @@ export default function WorkspaceApp({
   chatNotice,
   llmMode = "auto",
   hasGeminiKey = false,
+  hasGroqKey = false,
+  aiProviderPref = "auto",
+  onSaveAiKeys,
+  onRunAiAgentWish,
+  onTailorJob,
   onChangeLlmMode,
   onSaveGeminiKey,
   handleFileUpload,
@@ -185,6 +190,8 @@ export default function WorkspaceApp({
   const [commandPanel, setCommandPanel] = useState("radar");
   const [showKeyBox, setShowKeyBox] = useState(false);
   const [geminiKeyInput, setGeminiKeyInput] = useState("");
+  const [groqKeyInput, setGroqKeyInput] = useState("");
+  const [agentUrlInput, setAgentUrlInput] = useState("");
   const [expandedThoughts, setExpandedThoughts] = useState({});
   const chatFileRef = useRef(null);
   const chatScrollRef = useRef(null);
@@ -210,8 +217,9 @@ export default function WorkspaceApp({
   const isCloudUser = user?.authProvider === "supabase";
   const isBrowserUser = user?.authProvider === "browser";
   const visibleNavItems = NAV_ITEMS.filter((item) => {
-    if (isBrowserUser) return item.id === "command" || item.id === "jobs";
-    if (isCloudUser) return item.id === "command" || item.id === "jobs" || item.id === "chat";
+    if (isBrowserUser || isCloudUser) {
+      return ["command", "chat", "jobs", "browser"].includes(item.id);
+    }
     return true;
   });
 
@@ -220,9 +228,7 @@ export default function WorkspaceApp({
   }, []);
 
   useEffect(() => {
-    if (isBrowserUser && !["command", "jobs"].includes(tab)) {
-      setTab("command");
-    } else if (isCloudUser && !["command", "jobs", "chat"].includes(tab)) {
+    if ((isBrowserUser || isCloudUser) && !["command", "chat", "jobs", "browser"].includes(tab)) {
       setTab("command");
     }
   }, [isBrowserUser, isCloudUser, tab]);
@@ -410,6 +416,7 @@ export default function WorkspaceApp({
             activeResumeName={activeResumeName}
             autoFillNotice={jobNotice || fileNotice}
             onUploadResume={(file) => handleFileUpload(file, true, "autofill")}
+            onRunAiAgentWish={onRunAiAgentWish}
             onAddBoard={onAddBoard}
             onToggleBoard={onToggleBoard}
             onRemoveBoard={onRemoveBoard}
@@ -435,19 +442,19 @@ export default function WorkspaceApp({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <section className="lg:col-span-8 surface-card rounded-3xl overflow-hidden flex flex-col h-[78vh]">
               {/* Chat Controls Bar */}
-              <div className="px-4 py-3 border-b border-stone-100 bg-white flex flex-wrap items-center justify-between gap-2">
+              <div className="px-4 py-3 border-b border-slate-100 bg-white flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Bot className="h-4 w-4 text-[#111111]" />
-                  <span className="text-xs font-bold">Neural Command Chat</span>
+                  <Bot className="h-4 w-4 text-[#0F172A]" />
+                  <span className="text-xs font-extrabold">Career AI Agents Hub</span>
                   <button
                     type="button"
                     onClick={() => setThinkingMode(thinkingMode === "deep" ? "fast" : "deep")}
                     className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${
                       thinkingMode === "deep"
-                        ? "bg-stone-900 text-white border-stone-900"
-                        : "bg-stone-50 text-stone-600 border-stone-200"
+                        ? "bg-[#0F172A] text-white border-[#0F172A]"
+                        : "bg-slate-50 text-slate-600 border-slate-200"
                     }`}
-                    title="Toggle Opus-style step-by-step reasoning"
+                    title="Toggle reasoning depth"
                   >
                     <Brain className="h-3 w-3" />
                     {thinkingMode === "deep" ? "Deep Think" : "Fast"}
@@ -455,14 +462,22 @@ export default function WorkspaceApp({
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  <div className="flex items-center p-0.5 rounded-full bg-stone-100 border border-stone-200">
+                  <div className="flex items-center p-0.5 rounded-full bg-slate-100 border border-slate-200">
                     {LLM_MODES.map((m) => (
                       <button
                         key={m.id}
                         type="button"
-                        onClick={() => onChangeLlmMode?.(m.id)}
+                        onClick={() => {
+                          if (isBrowserUser || isCloudUser) {
+                            onSaveAiKeys?.({ providerPref: m.id });
+                          } else {
+                            onChangeLlmMode?.(m.id);
+                          }
+                        }}
                         className={`px-2.5 py-1 rounded-full text-[10px] font-semibold transition ${
-                          llmMode === m.id ? "bg-[#111111] text-white" : "text-stone-600 hover:text-[#111111]"
+                          ((isBrowserUser || isCloudUser) ? aiProviderPref : llmMode) === m.id
+                            ? "bg-[#0F172A] text-white"
+                            : "text-slate-600 hover:text-[#0F172A]"
                         }`}
                       >
                         {m.label}
@@ -472,14 +487,15 @@ export default function WorkspaceApp({
                   <button
                     type="button"
                     onClick={() => setShowKeyBox((v) => !v)}
-                    title={hasGeminiKey ? "Gemini API key saved" : "Add Gemini API key"}
-                    className={`p-1.5 rounded-full border transition ${
-                      hasGeminiKey
+                    title={hasGeminiKey || hasGroqKey ? "Free AI key configured in session" : "Optional: plug in free Gemini or Groq key"}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-[11px] font-semibold transition ${
+                      hasGeminiKey || hasGroqKey
                         ? "bg-emerald-50 border-emerald-200 text-emerald-700"
-                        : "bg-stone-50 border-stone-200 text-stone-500 hover:text-[#111111]"
+                        : "bg-slate-50 border-slate-200 text-slate-600 hover:text-[#0F172A]"
                     }`}
                   >
-                    <KeyRound className="h-3.5 w-3.5" />
+                    <KeyRound className="h-3 w-3" />
+                    {hasGeminiKey || hasGroqKey ? "AI Key Active" : "Free AI Key"}
                   </button>
                 </div>
               </div>
@@ -518,26 +534,40 @@ export default function WorkspaceApp({
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
+                    if (isBrowserUser || isCloudUser) {
+                      onSaveAiKeys?.({
+                        ...(geminiKeyInput.trim() ? { geminiKey: geminiKeyInput } : {}),
+                        ...(groqKeyInput.trim() ? { groqKey: groqKeyInput } : {}),
+                        providerPref: groqKeyInput.trim() ? "groq" : geminiKeyInput.trim() ? "gemini" : aiProviderPref,
+                      });
+                      setGeminiKeyInput("");
+                      setGroqKeyInput("");
+                      setShowKeyBox(false);
+                      return;
+                    }
                     if (!geminiKeyInput.trim()) return;
                     onSaveGeminiKey?.(geminiKeyInput);
                     setGeminiKeyInput("");
                     setShowKeyBox(false);
                   }}
-                  className="px-4 py-2.5 border-b border-stone-100 bg-stone-50 flex items-center gap-2"
+                  className="px-4 py-3 border-b border-slate-100 bg-slate-50 grid grid-cols-1 sm:grid-cols-12 gap-2"
                 >
                   <input
                     type="password"
                     value={geminiKeyInput}
                     onChange={(e) => setGeminiKeyInput(e.target.value)}
-                    placeholder={
-                      isCloudUser
-                        ? "Session Gemini API key (memory-only, optional)..."
-                        : "Paste GEMINI_API_KEY..."
-                    }
-                    className="flex-1 px-3 py-1.5 rounded-xl bg-white border border-stone-200 focus:border-[#111111] focus:outline-none text-xs"
+                    placeholder="Optional free Gemini key (aistudio.google.com)..."
+                    className="sm:col-span-5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 focus:border-[#0F172A] focus:outline-none text-xs"
                   />
-                  <button type="submit" className="px-3 py-1.5 rounded-xl bg-[#111111] text-white text-xs font-semibold">
-                    Save
+                  <input
+                    type="password"
+                    value={groqKeyInput}
+                    onChange={(e) => setGroqKeyInput(e.target.value)}
+                    placeholder="Optional free Groq key (console.groq.com)..."
+                    className="sm:col-span-5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 focus:border-[#0F172A] focus:outline-none text-xs"
+                  />
+                  <button type="submit" className="sm:col-span-2 px-3 py-1.5 rounded-xl bg-[#0F172A] text-white text-xs font-semibold">
+                    Activate
                   </button>
                 </form>
               )}
@@ -711,20 +741,53 @@ export default function WorkspaceApp({
               </div>
 
               <div className="surface-card rounded-3xl p-5 space-y-3">
+                <h2 className="text-sm font-extrabold flex items-center gap-1.5">
+                  <Globe className="h-4 w-4 text-emerald-600" /> Inspect Live Job URL
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Paste any company career URL to score against your resume &amp; generate tailored Apply + Referral drafts.
+                </p>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!agentUrlInput.trim()) return;
+                    handleSend(`Inspect ${agentUrlInput.trim()} against my resume and queue tailored drafts`);
+                    setAgentUrlInput("");
+                  }}
+                  className="flex gap-2"
+                >
+                  <input
+                    type="url"
+                    value={agentUrlInput}
+                    onChange={(e) => setAgentUrlInput(e.target.value)}
+                    placeholder="https://boards.greenhouse.io/..."
+                    className="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={sending || !agentUrlInput.trim()}
+                    className="px-3.5 py-2 rounded-xl bg-[#0F172A] disabled:opacity-40 text-white text-xs font-semibold"
+                  >
+                    Analyze
+                  </button>
+                </form>
+              </div>
+
+              <div className="surface-card rounded-3xl p-5 space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-extrabold">OS Capabilities</h3>
                   <span className="text-[11px] font-bold text-emerald-700">
-                    {diagnostics ? `${diagnostics.health_score}% healthy` : "Online"}
+                    {diagnostics ? `${diagnostics.health_score}% healthy` : "Live Tools Ready"}
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div className="p-3 rounded-2xl bg-stone-50 border border-stone-200/70">
-                    <div className="text-stone-400 text-[10px] font-bold uppercase">Skills</div>
-                    <div className="text-base font-extrabold mt-0.5">{skills.length}</div>
+                    <div className="text-stone-400 text-[10px] font-bold uppercase">Jobs Queued</div>
+                    <div className="text-base font-extrabold mt-0.5">{activeJobs.length}</div>
                   </div>
                   <div className="p-3 rounded-2xl bg-stone-50 border border-stone-200/70">
-                    <div className="text-stone-400 text-[10px] font-bold uppercase">Learned</div>
-                    <div className="text-base font-extrabold mt-0.5">{knowledge.length}</div>
+                    <div className="text-stone-400 text-[10px] font-bold uppercase">Resume</div>
+                    <div className="text-xs font-extrabold mt-1 truncate">{activeResumeName || "None"}</div>
                   </div>
                   <div className="p-3 rounded-2xl bg-stone-50 border border-stone-200/70">
                     <div className="text-stone-400 text-[10px] font-bold uppercase">Files</div>
@@ -732,7 +795,7 @@ export default function WorkspaceApp({
                   </div>
                   <div className="p-3 rounded-2xl bg-stone-50 border border-stone-200/70">
                     <div className="text-stone-400 text-[10px] font-bold uppercase">Guardrail</div>
-                    <div className="text-xs font-extrabold mt-1 uppercase">{permissions.autonomy_mode}</div>
+                    <div className="text-xs font-extrabold mt-1 uppercase">{permissions.autonomy_mode || "assistant"}</div>
                   </div>
                 </div>
               </div>
@@ -1434,6 +1497,7 @@ export default function WorkspaceApp({
             onStartJobInterview={handleStartJobInterview}
             onStartJobDeck={handleStartJobDeck}
             onOpenAutofillVault={handleOpenAutofillVault}
+            onTailorJob={onTailorJob}
           />
         )}
       </main>

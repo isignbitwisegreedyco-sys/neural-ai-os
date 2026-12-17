@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from agents import custom_plugins
 from agents.browser_agent import browse_webpage, fill_form_on_webpage, list_browser_sessions, web_search
+from agents.career_ai_agent import analyze_job_vs_resume, inspect_public_url, run_career_ai_agent
 from agents.code_studio import list_workspace_files, run_python_sandbox
 from agents.discovery_sources import find_company_referrers, run_public_job_hunt
 from agents.email_sender import send_ready_email
@@ -1329,6 +1330,26 @@ class PublicJobHuntRequest(BaseModel):
     seed_jobs: List[Dict[str, Any]] = Field(default_factory=list)
 
 
+class CareerAiAgentRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=8000)
+    profile: Dict[str, Any] = Field(default_factory=dict)
+    jobs: List[Dict[str, Any]] = Field(default_factory=list)
+    history: List[Dict[str, str]] = Field(default_factory=list)
+    boards: List[Dict[str, Any]] = Field(default_factory=list)
+    gemini_api_key: str = Field(default="", max_length=300)
+    groq_api_key: str = Field(default="", max_length=300)
+    preferred_provider: str = Field(default="auto", pattern="^(auto|gemini|groq)$")
+
+
+class TailorJobRequest(BaseModel):
+    title: str = Field(default="Open Role", min_length=1, max_length=200)
+    company: str = Field(default="Hiring Team", min_length=1, max_length=200)
+    location: str = Field(default="India / Remote", max_length=200)
+    source_url: str = Field(default="", max_length=1000)
+    snippet: str = Field(default="", max_length=20000)
+    profile: Dict[str, Any] = Field(default_factory=dict)
+
+
 @app.post("/api/jobs/parse-resume")
 async def parse_uploaded_resume_stateless(file: UploadFile = File(...)) -> Dict[str, Any]:
     """Extract PDF/DOCX/TXT resume text and structured autofill fields in memory without server storage."""
@@ -1375,6 +1396,76 @@ async def public_job_hunt_stateless(payload: PublicJobHuntRequest) -> Dict[str, 
         max_results=payload.max_results,
         seed_jobs=payload.seed_jobs,
     )
+
+
+@app.post("/api/ai/agent")
+async def career_ai_agent_endpoint(payload: CareerAiAgentRequest) -> Dict[str, Any]:
+    """Stateless Multi-Agent Career AI: runs live ATS/URL/referrer/web tools + optional Gemini/Groq synthesis."""
+    from starlette.concurrency import run_in_threadpool
+
+    return await run_in_threadpool(
+        run_career_ai_agent,
+        message=payload.message,
+        profile=payload.profile,
+        jobs=payload.jobs[:20],
+        history=payload.history[-10:],
+        boards=payload.boards[:12],
+        gemini_api_key=payload.gemini_api_key,
+        groq_api_key=payload.groq_api_key,
+        preferred_provider=payload.preferred_provider,
+    )
+
+
+@app.post("/api/ai/tailor-job")
+async def tailor_job_stateless(payload: TailorJobRequest) -> Dict[str, Any]:
+    """Compare candidate's real resume against a job (optionally fetching public URL) and tailor bullets/questions."""
+    from starlette.concurrency import run_in_threadpool
+
+    def _run():
+        jd_text = payload.snippet.strip()
+        if payload.source_url.strip() and len(jd_text) < 200:
+            try:
+                page = inspect_public_url(payload.source_url.strip())
+                fetched_text = str(page.get("cleanText") or "").strip()
+                if fetched_text:
+                    jd_text = f"{jd_text}\n{fetched_text}".strip()
+            except Exception:
+                pass
+        return analyze_job_vs_resume(
+            title=payload.title,
+            company=payload.company,
+            location=payload.location,
+            jd_text=jd_text,
+            source_url=payload.source_url.strip(),
+            profile=payload.profile,
+        )
+
+    return await run_in_threadpool(_run)
+
+
+@app.post("/api/ai/search")
+async def ai_public_web_search(payload: WebSearchRequest) -> Dict[str, Any]:
+    """Stateless live web search for Free Workspace research."""
+    from starlette.concurrency import run_in_threadpool
+
+    try:
+        return await run_in_threadpool(web_search, payload.query, payload.max_results)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/ai/browse")
+async def ai_public_browse(payload: BrowseRequest) -> Dict[str, Any]:
+    """Stateless SSRF-safe page reader for Free Workspace URL inspection."""
+    from starlette.concurrency import run_in_threadpool
+
+    try:
+        fb = await run_in_threadpool(inspect_public_url, payload.url)
+        return {**fb, "engine": "Stateless HTTP Inspector"}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not read page: {exc}")
 
 
 @app.get("/api/jobs/hidden-radar")
@@ -2060,6 +2151,25 @@ def ready_send_email(
     return {**res, "status_updated": status_updated}
 
 
+@app.post("/api/jobs/public-send")
+def public_send_email(payload: ReadySendRequest) -> Dict[str, Any]:
+    """Stateless Level-3-gated application/referral sender or Gmail compose helper for Free Workspace."""
+    try:
+        return send_ready_email(
+            to_email=payload.to_email,
+            subject=payload.subject,
+            body=payload.body,
+            confirm_level3=payload.confirm_level3,
+            gmail_access_token=payload.gmail_access_token,
+            smtp_email=payload.smtp_email,
+            smtp_password=payload.smtp_password,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @app.post("/api/cloud/chat")
 def cloud_chat(
     payload: CloudChatRequest,
@@ -2103,15 +2213,25 @@ def cloud_chat(
         assistant_text = clean
         provider_label = f"{provider} ({llm_res['model']})"
     else:
-        evidence = parse_resume_evidence(ctx["resume_text"], skills=ctx["skills"], college_hint=ctx["college"])
-        skills_str = ", ".join(evidence["skills"]) or "no skills indexed yet"
-        assistant_text = (
-            f"Cloud profile active for {ctx['candidate_name']} (Role: {ctx['target_role']}, Location: {ctx['target_location']}).\n"
-            f"Resume: {ctx['resume_filename'] or 'No resume uploaded yet'} — Detected skills: {skills_str}.\n"
-            f"To unlock full generative reasoning in cloud chat, start local Ollama (`ollama pull llama3.2`) or set a Gemini API key in chat."
+        agent_out = run_career_ai_agent(
+            message=payload.message,
+            profile={
+                "candidate_name": ctx.get("candidate_name", ""),
+                "candidate_email": ctx.get("candidate_email", ""),
+                "target_role": ctx.get("target_role", ""),
+                "target_location": ctx.get("target_location", ""),
+                "india_priority": ctx.get("india_priority", True),
+                "skills": ctx.get("skills", []),
+                "college": ctx.get("college", ""),
+                "resume_text": ctx.get("resume_text", ""),
+            },
+            gemini_api_key=payload.gemini_api_key,
         )
-        thought = ""
-        provider_label = "Cloud Context Grounder"
+        assistant_text = agent_out["reply"]
+        thought = "\n".join(
+            f"[{t.get('agent')}] {t.get('summary')}" for t in (agent_out.get("tool_trace") or [])
+        )
+        provider_label = agent_out.get("provider") or "Live Tool-Use Career Agents"
 
     assistant_msg = data.insert_owned(
         "messages",

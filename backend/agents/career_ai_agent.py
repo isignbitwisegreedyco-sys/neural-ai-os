@@ -1,0 +1,546 @@
+"""Hybrid Multi-Agent Career AI Engine: Real Tool Execution + Ephemeral Free-Tier LLM (Gemini / Groq)."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import urllib.error
+import urllib.request
+from typing import Any, Dict, List, Optional, Sequence
+
+from agents.browser_agent import _fallback_http_browse, validate_public_http_url, web_search
+from agents.discovery_sources import find_company_referrers, run_public_job_hunt
+from agents.resume_matcher import (
+    KNOWN_SKILLS,
+    build_tailored_application_email,
+    build_tailored_referral_message,
+    parse_resume_evidence,
+    sanitize_http_url,
+    score_opportunity,
+)
+
+_URL_IN_TEXT_RE = re.compile(r"https?://[^\s<>'\"`)\]]+", re.IGNORECASE)
+
+
+def inspect_public_url(raw_url: str) -> Dict[str, Any]:
+    """Safely fetch and parse a public web/job page without local filesystem or SQLite writes."""
+    safe_url = validate_public_http_url(raw_url)
+    return _fallback_http_browse(safe_url)
+
+
+def _call_gemini_chat(
+    system_prompt: str,
+    messages: List[Dict[str, str]],
+    api_key: str = "",
+    model: str = "gemini-2.5-flash",
+) -> Optional[Dict[str, Any]]:
+    key = (api_key or os.getenv("GEMINI_API_KEY", "")).strip()
+    if not key:
+        return None
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+    contents = []
+    for msg in messages[-10:]:
+        role = "model" if msg.get("role") == "assistant" else "user"
+        text = str(msg.get("content") or "").strip()
+        if text:
+            contents.append({"role": role, "parts": [{"text": text[:12000]}]})
+    if not contents:
+        return None
+
+    payload = {
+        "system_instruction": {"parts": [{"text": system_prompt[:12000]}]},
+        "contents": contents,
+        "generationConfig": {"temperature": 0.35, "maxOutputTokens": 1400},
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=28) as resp:
+            if resp.status != 200:
+                return None
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        candidates = data.get("candidates") or []
+        if not candidates:
+            return None
+        parts = (candidates[0].get("content") or {}).get("parts") or []
+        reply = "".join(p.get("text", "") for p in parts).strip()
+        return {"model": model, "reply": reply} if reply else None
+    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError):
+        return None
+
+
+def _call_groq_chat(
+    system_prompt: str,
+    messages: List[Dict[str, str]],
+    api_key: str = "",
+    model: str = "llama-3.3-70b-versatile",
+) -> Optional[Dict[str, Any]]:
+    key = (api_key or os.getenv("GROQ_API_KEY", "")).strip()
+    if not key:
+        return None
+    url = "https://api.groq.com/openai/v1/chat/completions"
+    chat_msgs = [{"role": "system", "content": system_prompt[:12000]}]
+    for msg in messages[-10:]:
+        role = "assistant" if msg.get("role") == "assistant" else "user"
+        text = str(msg.get("content") or "").strip()
+        if text:
+            chat_msgs.append({"role": role, "content": text[:12000]})
+    payload = {
+        "model": model,
+        "messages": chat_msgs,
+        "temperature": 0.35,
+        "max_tokens": 1400,
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {key}",
+            "User-Agent": "NeuralJobs/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=28) as resp:
+            if resp.status != 200:
+                return None
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        choices = data.get("choices") or []
+        if not choices:
+            return None
+        reply = str((choices[0].get("message") or {}).get("content") or "").strip()
+        return {"model": model, "reply": reply} if reply else None
+    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError):
+        return None
+
+
+def _extract_jd_skills(jd_text: str) -> List[str]:
+    blob = (jd_text or "").strip()
+    found: List[str] = []
+    extra_keywords = (
+        "Redis", "Kafka", "GraphQL", "REST", "Microservices", "System Design",
+        "CI/CD", "Terraform", "PyTorch", "TensorFlow", "RAG", "LangChain", "Next.js",
+    )
+    seen = set()
+    for skill in tuple(KNOWN_SKILLS) + extra_keywords:
+        low = skill.lower()
+        if low in seen:
+            continue
+        if re.search(r"(?<![A-Za-z0-9])" + re.escape(low) + r"(?![A-Za-z0-9])", blob.lower()):
+            seen.add(low)
+            found.append(skill)
+    return found
+
+
+def analyze_job_vs_resume(
+    title: str,
+    company: str,
+    location: str,
+    jd_text: str,
+    source_url: str,
+    profile: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Compare candidate's real resume evidence against a job description honestly."""
+    raw_skills = profile.get("skills")
+    if not raw_skills and profile.get("skills_summary"):
+        raw_skills = [s.strip() for s in str(profile.get("skills_summary") or "").split(",") if s.strip()]
+    skills_list = list(raw_skills or [])
+    resume_text = str(profile.get("resume_text") or "")
+    college = str(profile.get("college") or "")
+
+    evidence = parse_resume_evidence(resume_text, skills=skills_list, college_hint=college)
+    candidate_skills = list(evidence.get("skills") or skills_list)
+    cand_lower = {s.lower() for s in candidate_skills}
+
+    jd_skills = _extract_jd_skills(f"{title} {jd_text}")
+    matched_skills = [s for s in jd_skills if s.lower() in cand_lower]
+    missing_skills = [s for s in jd_skills if s.lower() not in cand_lower]
+
+    candidate = {
+        "candidate_name": profile.get("candidate_name") or "Candidate",
+        "candidate_email": profile.get("candidate_email") or "",
+        "target_role": profile.get("target_role") or title,
+        "target_location": profile.get("target_location") or location,
+        "india_priority": profile.get("india_priority", True),
+        "work_authorization": profile.get("work_authorization") or "Open to India, remote, or visa-sponsored roles",
+        "availability": profile.get("availability") or "Immediate",
+        "skills": candidate_skills,
+    }
+    scored = score_opportunity(
+        {
+            "title": title,
+            "company": company,
+            "location": location,
+            "source": "Direct URL / JD Analysis" if source_url else "Job Tailoring",
+            "source_url": source_url,
+            "snippet": jd_text[:600],
+        },
+        candidate,
+        evidence,
+    )
+    app_email = build_tailored_application_email(scored, candidate, evidence)
+    ref_lead = {
+        "company": company,
+        "name": f"{company} Hiring Team / Insider",
+        "role": f"Engineer / Lead at {company}",
+        "email": "",
+        "reason": "Role-specific referral outreach",
+        "profile_or_post_url": "",
+    }
+    ref_draft = build_tailored_referral_message(scored, ref_lead, candidate, evidence)
+
+    highlights = list(evidence.get("highlights") or [])
+    tailored_bullets: List[str] = []
+    overlap_phrase = ", ".join(matched_skills[:4]) if matched_skills else ", ".join(candidate_skills[:4]) or "relevant core stack"
+    if highlights:
+        tailored_bullets.append(
+            f"[Impact Alignment] {highlights[0]} — directly applicable to {title} at {company} ({overlap_phrase})."
+        )
+    tailored_bullets.append(
+        f"[Stack Ownership] Built and shipped production workflows using {overlap_phrase} tailored for {company}'s {title} scope."
+    )
+    if len(highlights) > 1:
+        tailored_bullets.append(f"[Proof Point] {highlights[1]}")
+    elif missing_skills:
+        tailored_bullets.append(
+            f"[Bridge Gap Honestly] Prepare concrete examples or a fast prototype covering {', '.join(missing_skills[:3])} before interviewing."
+        )
+
+    interview_questions = [
+        f"Technical Deep-Dive: Walk through your architecture for a {overlap_phrase} system and how you would scale it at {company}.",
+        f"Role Readiness ({title}): " + (
+            f"How have you worked alongside or ramped up quickly on {', '.join(missing_skills[:2])}?"
+            if missing_skills
+            else f"Which production bottleneck did you debug end-to-end recently?"
+        ),
+        f"Behavioral (STAR): Describe a high-stakes ambiguity you owned from proposal to measurable launch result.",
+    ]
+
+    return {
+        "title": title,
+        "company": company,
+        "location": location,
+        "source_url": source_url,
+        "match_score": scored["match_score"],
+        "matched_skills": matched_skills or scored.get("matched_skills") or [],
+        "missing_skills": missing_skills,
+        "reasons": scored.get("reasons") or [],
+        "tailored_bullets": tailored_bullets,
+        "cover_letter": app_email["body"],
+        "application_email": app_email,
+        "referral_note": ref_draft["body"],
+        "interview_questions": interview_questions,
+        "evidence": evidence,
+    }
+
+
+def _extract_company_hint(text: str) -> str:
+    m = re.search(
+        r"(?:\bat\b|\bfor\b|\bin\b|@)\s+([A-Z][A-Za-z0-9&._-]{1,30})",
+        text or "",
+    )
+    if m:
+        candidate = m.group(1).strip(".,!?")
+        if candidate.lower() not in {"india", "remote", "bengaluru", "bangalore", "hybrid", "startup"}:
+            return candidate
+    known = ("Razorpay", "Stripe", "Figma", "Groww", "CRED", "Meesho", "Swiggy", "PhonePe", "Vercel", "Databricks", "Anthropic", "Notion", "Linear")
+    low = (text or "").lower()
+    for name in known:
+        if name.lower() in low:
+            return name
+    return ""
+
+
+def run_career_ai_agent(
+    message: str,
+    profile: Optional[Dict[str, Any]] = None,
+    jobs: Sequence[Dict[str, Any]] = (),
+    history: Sequence[Dict[str, str]] = (),
+    boards: Sequence[Dict[str, Any]] = (),
+    gemini_api_key: str = "",
+    groq_api_key: str = "",
+    preferred_provider: str = "auto",
+) -> Dict[str, Any]:
+    """Execute live backend career tools + optionally synthesize via Gemini or Groq LLM."""
+    text = (message or "").strip()
+    lower = text.lower()
+    prof = dict(profile or {})
+    resume_skills = prof.get("skills") or [
+        s.strip() for s in str(prof.get("skills_summary") or "").split(",") if s.strip()
+    ]
+    tool_trace: List[Dict[str, Any]] = []
+    tool_findings: List[str] = []
+    actions: Dict[str, Any] = {}
+
+    urls = _URL_IN_TEXT_RE.findall(text)
+    if urls:
+        target_url = urls[0].rstrip(".,;)")
+        try:
+            page = inspect_public_url(target_url)
+            jd_text = str(page.get("cleanText") or "")
+            page_title = str(page.get("page_title") or target_url)
+            company_guess = _extract_company_hint(f"{page_title} {target_url}") or "Hiring Team"
+            analysis = analyze_job_vs_resume(
+                title=page_title[:100],
+                company=company_guess,
+                location=str(prof.get("target_location") or "India / Remote"),
+                jd_text=jd_text,
+                source_url=page.get("final_url") or target_url,
+                profile=prof,
+            )
+            seed_id = hashlib.sha1(target_url.encode("utf-8")).hexdigest()[:12]
+            job_card = {
+                "id": f"url-{seed_id}",
+                "title": analysis["title"],
+                "company": analysis["company"],
+                "location": analysis["location"],
+                "source": "Inspected URL",
+                "source_url": page.get("final_url") or target_url,
+                "status": "ready_to_send",
+                "match_score": analysis["match_score"],
+                "matched_skills": analysis["matched_skills"],
+                "freshness_label": "Inspected Live",
+                "notes": jd_text[:280],
+                "details": {
+                    "source": "Inspected URL",
+                    "matched_skills": analysis["matched_skills"],
+                    "freshness_label": "Inspected Live",
+                    "application_email": analysis["application_email"],
+                    "referral_leads": [],
+                    "referral_drafts": [
+                        {
+                            "referrer_name": f"{analysis['company']} Insider",
+                            "subject": f"Referral request: {analysis['title']}",
+                            "body": analysis["referral_note"],
+                        }
+                    ],
+                },
+            }
+            actions["add_jobs"] = [job_card]
+            tool_trace.append({
+                "agent": "URL & JD Inspector",
+                "tool": "url_inspector",
+                "status": "done",
+                "summary": f"Fetched {page_title[:60]} ({analysis['match_score']}% match, {len(analysis['missing_skills'])} gap(s)).",
+            })
+            tool_findings.append(
+                f"Inspected Job Page: {page_title} ({page.get('final_url')})\n"
+                f"Match Score: {analysis['match_score']}%\n"
+                f"Matched Skills: {', '.join(analysis['matched_skills']) or 'None explicitly matched'}\n"
+                f"Missing / Keywords to Address: {', '.join(analysis['missing_skills']) or 'No obvious skill gaps'}\n"
+                f"Tailored Bullets:\n- " + "\n- ".join(analysis["tailored_bullets"]) + "\n"
+                f"Excerpt: {jd_text[:500]}"
+            )
+        except Exception as exc:
+            tool_trace.append({
+                "agent": "URL & JD Inspector",
+                "tool": "url_inspector",
+                "status": "blocked",
+                "summary": f"Blocked or unreachable URL: {exc}",
+            })
+            tool_findings.append(f"URL inspection blocked or failed for {target_url}: {exc}")
+
+    wants_referrals = any(k in lower for k in ("referral", "refer ", "referrer", "insider", "alumni", "dm "))
+    wants_hunt = (
+        any(k in lower for k in ("find ", "hunt ", "search jobs", "openings", "job ", "jobs ", "roles ", "hiring "))
+        and not urls
+        and not wants_referrals
+    )
+    wants_tailor = any(k in lower for k in ("tailor", "resume", "cv", "bullet", "cover letter", "gap", "rewrite"))
+    wants_research = (
+        any(k in lower for k in ("research", "salary", "ctc", "culture", "interview process", "compare", "web search"))
+        and not wants_hunt
+        and not urls
+    )
+
+    company_hint = _extract_company_hint(text)
+
+    if wants_referrals:
+        comp = company_hint or (jobs[0].get("company") if jobs else "") or "Stripe"
+        role_arg = str(prof.get("target_role") or "Software Engineer")
+        try:
+            leads = find_company_referrers(comp, target_role=role_arg, college=str(prof.get("college") or ""), max_results=4)
+        except Exception:
+            leads = []
+        evidence = parse_resume_evidence(str(prof.get("resume_text") or ""), skills=resume_skills, college_hint=str(prof.get("college") or ""))
+        drafts = [
+            build_tailored_referral_message({"title": role_arg, "company": comp, "matched_skills": evidence.get("skills")[:4]}, ld, prof, evidence)
+            for ld in (leads or [{"company": comp, "name": f"{comp} Insider / Team Lead", "email": "", "reason": "Direct outreach", "profile_or_post_url": ""}])
+        ]
+        actions["referral_drafts"] = drafts
+        tool_trace.append({
+            "agent": "Warm Referral Agent",
+            "tool": "referrer_finder",
+            "status": "done",
+            "summary": f"Found {len(leads)} lead(s) at {comp} & drafted outreach message(s).",
+        })
+        lead_lines = "\n".join(
+            f"- {ld.get('name')} ({ld.get('reason', 'Employee')}) — {ld.get('profile_or_post_url') or ld.get('email') or ld.get('linkedin_query', '')}"
+            for ld in leads
+        )
+        tool_findings.append(
+            f"Referrers at {comp}:\n{lead_lines or '- LinkedIn people search ready'}\n\nReady-to-Send Referral Note:\n{drafts[0]['body']}"
+        )
+
+    if wants_hunt:
+        hunt_boards = list(boards)
+        if company_hint:
+            slug = re.sub(r"[^a-z0-9]+", "", company_hint.lower())
+            if not any(str(b.get("company", "")).lower() == company_hint.lower() for b in hunt_boards):
+                hunt_boards = [{"company": company_hint, "provider": "greenhouse", "slug": slug, "region": "Custom"}] + hunt_boards
+        hunt_res = run_public_job_hunt(
+            target_role=str(prof.get("target_role") or "Software Engineer"),
+            target_location=str(prof.get("target_location") or "India & Worldwide / Remote"),
+            india_priority=bool(prof.get("india_priority", True)),
+            candidate_name=str(prof.get("candidate_name") or "Candidate"),
+            candidate_email=str(prof.get("candidate_email") or ""),
+            skills=resume_skills,
+            college=str(prof.get("college") or ""),
+            resume_text=str(prof.get("resume_text") or ""),
+            boards=hunt_boards[:8],
+            include_public_apis=True,
+            include_referrers=True,
+            max_results=8,
+        )
+        discovered = hunt_res.get("jobs") or []
+        if company_hint:
+            matched_comp = [j for j in discovered if company_hint.lower() in str(j.get("company", "")).lower()]
+            if matched_comp:
+                discovered = matched_comp + [j for j in discovered if j not in matched_comp]
+        actions["add_jobs"] = discovered
+        tool_trace.append({
+            "agent": "Multi-Portal Job Scout",
+            "tool": "job_scout",
+            "status": "done",
+            "summary": f"Discovered {len(discovered)} live opening(s) across {', '.join((hunt_res.get('sources_scanned') or [])[:4])}.",
+        })
+        top_lines = "\n".join(
+            f"- {j['title']} @ {j['company']} ({j.get('location')}, {j.get('freshness_label')}, {j.get('match_score')}% match) -> {j.get('source_url')}"
+            for j in discovered[:6]
+        )
+        tool_findings.append(
+            f"Live Openings Queued to Ready to send ({len(discovered)}):\n{top_lines or 'No exact roles matched on the selected boards right now.'}"
+        )
+
+    if wants_tailor and not urls:
+        ref_job = dict(jobs[0]) if jobs else {}
+        analysis = analyze_job_vs_resume(
+            title=str(ref_job.get("title") or prof.get("target_role") or "Target Role"),
+            company=company_hint or str(ref_job.get("company") or "Target Company"),
+            location=str(ref_job.get("location") or prof.get("target_location") or "India / Remote"),
+            jd_text=text + "\n" + str(ref_job.get("notes") or ""),
+            source_url=sanitize_http_url(str(ref_job.get("source_url") or "")),
+            profile=prof,
+        )
+        tool_trace.append({
+            "agent": "Resume & ATS Tailor Agent",
+            "tool": "resume_tailor",
+            "status": "done",
+            "summary": f"Matched {len(analysis['matched_skills'])} skill(s) & drafted ATS bullets for {analysis['title']} @ {analysis['company']}.",
+        })
+        tool_findings.append(
+            f"ATS Resume Tailoring ({analysis['title']} @ {analysis['company']} — {analysis['match_score']}% match):\n"
+            f"Matched: {', '.join(analysis['matched_skills']) or 'Update your resume/skills first'}\n"
+            f"Missing Keywords: {', '.join(analysis['missing_skills']) or 'None flagged'}\n"
+            f"Tailored Resume Bullets:\n- " + "\n- ".join(analysis["tailored_bullets"]) + "\n\n"
+            f"Draft Application Letter:\n{analysis['cover_letter']}"
+        )
+
+    if wants_research:
+        try:
+            search_out = web_search(text, max_results=5)
+            results = search_out.get("results") or []
+        except Exception:
+            results = []
+        tool_trace.append({
+            "agent": "Web Research Agent",
+            "tool": "web_research",
+            "status": "done",
+            "summary": f"Fetched {len(results)} live web result(s).",
+        })
+        if results:
+            res_lines = "\n".join(f"- {r.get('title')}: {r.get('snippet')} ({r.get('url')})" for r in results[:5])
+            tool_findings.append(f"Live Web Search Context:\n{res_lines}")
+
+    if not tool_trace:
+        tool_trace.append({
+            "agent": "Career Strategist",
+            "tool": "profile_grounding",
+            "status": "done",
+            "summary": f"Loaded resume profile ({len(resume_skills)} skills, {len(jobs)} tracked roles).",
+        })
+
+    sys_prompt = (
+        "You are NeuralJobs Executive Career AI — a practical multi-agent career assistant. "
+        "Ground every answer strictly in the candidate's real resume, skills, and the live tool outputs provided below. "
+        "Never invent fake employment history, degrees, metrics, or recruiter emails. Be crisp, structured, and actionable.\n\n"
+        f"CANDIDATE PROFILE:\nName: {prof.get('candidate_name') or 'Candidate'} | Role: {prof.get('target_role') or 'Software Engineer'} | "
+        f"Location: {prof.get('target_location') or 'India & Remote'} | Skills: {', '.join(resume_skills) or 'None listed'}\n"
+        f"RESUME EXCERPT:\n{str(prof.get('resume_text') or 'Not uploaded yet.')[:4000]}\n\n"
+        f"ACTIVE ROLES COUNT: {len(jobs)}\n\n"
+        f"LIVE TOOL EXECUTION RESULTS:\n" + ("\n\n".join(tool_findings) if tool_findings else "No external web tool triggered for this turn.")
+    )
+
+    conv_messages = [
+        {"role": str(m.get("role") or "user"), "content": str(m.get("content") or "")}
+        for m in list(history)[-8:]
+        if str(m.get("content") or "").strip()
+    ]
+    conv_messages.append({"role": "user", "content": text})
+
+    pref = (preferred_provider or "auto").lower()
+    llm_res = None
+    llm_label = ""
+    has_groq = bool((groq_api_key or os.getenv("GROQ_API_KEY", "")).strip())
+    has_gemini = bool((gemini_api_key or os.getenv("GEMINI_API_KEY", "")).strip())
+
+    if pref == "groq" and has_groq:
+        llm_res = _call_groq_chat(sys_prompt, conv_messages, api_key=groq_api_key)
+        llm_label = "Groq Llama 3.3 70B"
+    elif pref == "gemini" and has_gemini:
+        llm_res = _call_gemini_chat(sys_prompt, conv_messages, api_key=gemini_api_key)
+        llm_label = "Gemini 2.5 Flash"
+
+    if llm_res is None:
+        if has_groq:
+            llm_res = _call_groq_chat(sys_prompt, conv_messages, api_key=groq_api_key)
+            llm_label = "Groq Llama 3.3 70B"
+        if llm_res is None and has_gemini:
+            llm_res = _call_gemini_chat(sys_prompt, conv_messages, api_key=gemini_api_key)
+            llm_label = "Gemini 2.5 Flash"
+
+    if llm_res and llm_res.get("reply"):
+        return {
+            "reply": llm_res["reply"],
+            "provider": f"{llm_label} ({llm_res['model']}) + Live Tools",
+            "tool_trace": tool_trace,
+            "actions": actions,
+        }
+
+    if tool_findings:
+        summary_reply = "\n\n".join(tool_findings)
+    else:
+        ev = parse_resume_evidence(str(prof.get("resume_text") or ""), skills=resume_skills, college_hint=str(prof.get("college") or ""))
+        sk = ", ".join(ev.get("skills") or resume_skills) or "not uploaded yet"
+        summary_reply = (
+            f"Ready with your Career Context ({prof.get('candidate_name') or 'Candidate'} · {prof.get('target_role') or 'Any Role'} · Skills: {sk}).\n\n"
+            "Try asking me to run live tools right now:\n"
+            "• \"Find Python FastAPI jobs at Razorpay\"\n"
+            "• \"Inspect https://boards.greenhouse.io/... against my resume\"\n"
+            "• \"Find referrals at Stripe for Backend Engineer\"\n"
+            "• \"Tailor my resume bullets and cover letter for Swiggy\"\n"
+            "• Or paste a free Gemini / Groq API key above for open-ended conversational coaching."
+        )
+
+    return {
+        "reply": summary_reply,
+        "provider": "Live Tool-Use Career Agents (Free No-Key Mode)",
+        "tool_trace": tool_trace,
+        "actions": actions,
+    }
