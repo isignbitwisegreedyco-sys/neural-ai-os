@@ -32,7 +32,7 @@ def inspect_public_url(raw_url: str) -> Dict[str, Any]:
     parsed = urllib.parse.urlparse(str(page.get("final_url") or safe_url))
     qs = urllib.parse.parse_qs(parsed.query)
     gh_jid = (qs.get("gh_jid") or [""])[0].strip()
-    if gh_jid.isdigit() and len(str(page.get("cleanText") or "")) < 700:
+    if gh_jid.isdigit():
         host_parts = [p for p in parsed.netloc.lower().split(".") if p and p not in {"www", "jobs", "careers", "boards"}]
         board_slug = host_parts[0] if host_parts else ""
         if board_slug and re.match(r"^[a-z0-9-]+$", board_slug):
@@ -47,7 +47,7 @@ def inspect_public_url(raw_url: str) -> Dict[str, Any]:
                         raw_html = html.unescape(str(data.get("content") or ""))
                         clean = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", raw_html)).strip()
                         if clean:
-                            page["cleanText"] = clean[:5000]
+                            page["cleanText"] = clean[:10000]
                         if data.get("title"):
                             page["page_title"] = str(data["title"])
             except Exception:
@@ -150,7 +150,7 @@ def _extract_jd_skills(jd_text: str) -> List[str]:
     blob = (jd_text or "").strip()
     found: List[str] = []
     extra_keywords = (
-        "Redis", "Kafka", "GraphQL", "REST", "Microservices", "System Design",
+        "Redis", "Kafka", "GraphQL", "gRPC", "REST", "Microservices", "System Design",
         "CI/CD", "Terraform", "PyTorch", "TensorFlow", "RAG", "LangChain", "Next.js",
     )
     seen = set()

@@ -196,7 +196,7 @@ def _fallback_http_browse(url: str) -> Dict[str, Any]:
     parser = _SimpleHTMLInspector()
     parser.feed(html)
     title = " ".join(parser.title_parts).strip() or final_url
-    summary = re.sub(r"\s+", " ", " ".join(parser.text_parts)).strip()[:3000]
+    summary = re.sub(r"\s+", " ", " ".join(parser.text_parts)).strip()[:10000]
     return {
         "final_url": final_url,
         "page_title": title,

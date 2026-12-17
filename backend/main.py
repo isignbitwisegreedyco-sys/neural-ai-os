@@ -1423,7 +1423,7 @@ async def tailor_job_stateless(payload: TailorJobRequest) -> Dict[str, Any]:
 
     def _run():
         jd_text = payload.snippet.strip()
-        if payload.source_url.strip() and (len(jd_text) < 900 or jd_text.startswith("Role match")):
+        if payload.source_url.strip() and (len(jd_text) < 2800 or jd_text.startswith("Role match")):
             try:
                 page = inspect_public_url(payload.source_url.strip())
                 fetched_text = str(page.get("cleanText") or "").strip()

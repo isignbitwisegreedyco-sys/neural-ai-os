@@ -150,7 +150,7 @@ def fetch_greenhouse_jobs(company_slug: str, role_filter: str = "", limit: int =
         job_url = sanitize_http_url(str(item.get("absolute_url") or ""))
         unescaped = html.unescape(str(item.get("content") or ""))
         content = re.sub(r"<[^>]+>", " ", unescaped)
-        snippet = html.unescape(re.sub(r"\s+", " ", content).strip())[:2400]
+        snippet = html.unescape(re.sub(r"\s+", " ", content).strip())[:6000]
         if not title or not _matches_role(f"{title} {snippet}", role_filter):
             continue
         fresh_label, posted_ts, posted_at = _format_freshness(
@@ -197,7 +197,7 @@ def fetch_lever_jobs(company_slug: str, role_filter: str = "", limit: int = 8, c
         cats = item.get("categories") or {}
         loc = str(cats.get("location") or "Any location").strip()
         job_url = sanitize_http_url(str(item.get("hostedUrl") or ""))
-        snippet = re.sub(r"\s+", " ", str(item.get("descriptionPlain") or "")).strip()[:2400]
+        snippet = re.sub(r"\s+", " ", str(item.get("descriptionPlain") or "")).strip()[:6000]
         if not title or not _matches_role(f"{title} {snippet}", role_filter):
             continue
         fresh_label, posted_ts, posted_at = _format_freshness(item.get("createdAt"))
@@ -236,7 +236,7 @@ def fetch_remotive_jobs(role_filter: str = "", limit: int = 8) -> List[Dict[str,
         loc = str(item.get("candidate_required_location") or "Worldwide / Remote").strip()
         job_url = sanitize_http_url(str(item.get("url") or ""))
         desc = re.sub(r"<[^>]+>", " ", str(item.get("description") or ""))
-        snippet = re.sub(r"\s+", " ", desc).strip()[:2400]
+        snippet = re.sub(r"\s+", " ", desc).strip()[:6000]
         if not title or not _matches_role(f"{title} {snippet}", role_filter):
             continue
         fresh_label, posted_ts, posted_at = _format_freshness(item.get("publication_date"))
@@ -274,7 +274,7 @@ def fetch_arbeitnow_jobs(role_filter: str = "", limit: int = 8) -> List[Dict[str
         loc = str(item.get("location") or ("Remote" if item.get("remote") else "Global")).strip()
         job_url = sanitize_http_url(str(item.get("url") or ""))
         desc = re.sub(r"<[^>]+>", " ", str(item.get("description") or ""))
-        snippet = re.sub(r"\s+", " ", desc).strip()[:2400]
+        snippet = re.sub(r"\s+", " ", desc).strip()[:6000]
         if not title or not _matches_role(f"{title} {snippet}", role_filter):
             continue
         fresh_label, posted_ts, posted_at = _format_freshness(item.get("created_at"))
@@ -746,7 +746,7 @@ def run_public_job_hunt(
                     "posted_at": job.get("posted_at") or "",
                     "posted_ts": job.get("posted_ts") or 0,
                     "matched_skills": job["matched_skills"],
-                    "jd_snippet": str(job.get("snippet") or "")[:2400],
+                    "jd_snippet": str(job.get("snippet") or "")[:6000],
                     "application_email": app_email,
                     "referral_leads": leads,
                     "referral_draft": ref_drafts[0] if ref_drafts else None,
