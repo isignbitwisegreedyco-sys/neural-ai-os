@@ -183,7 +183,7 @@ export default function App() {
       active_resume: st.profile?.resume_filename || "",
       presets: (st.radarPortals || []).map((p) => ({
         label: p.name,
-        query: p.queryTemplate
+        query: (p.template || p.queryTemplate || "")
           .replace(/\{role\}/g, st.profile?.target_role || "Software Engineer")
           .replace(/\{location\}/g, st.profile?.target_location || "India")
           .replace(/\{company\}/g, (st.profile?.followed_companies || "Groww").split(",")[0].trim()),

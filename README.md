@@ -1,93 +1,99 @@
-# Neural AI OS — Cloud-First Personal AI Operating System
+# NeuralJobs / Neural AI OS — Zero-Cost Multi-Agent Career OS
 
-**Live Web App:** https://isignbitwisegreedyco-sys.github.io/neural-ai-os/
+Open-source (MIT) multi-agent career & job-hunting OS built to work **from Day One at \$0 cost** with zero mandatory sign-up on GitHub Pages, while optionally supporting a local **FastAPI + Ollama + Playwright** backend or **Vercel + Supabase** cloud sync.
 
-> A cloud-first personal AI operating system designed around a permanent free-tier stack: Supabase for account-scoped structured data, Cloudflare R2 for private file storage, FastAPI, React, and optional local Ollama inference. Persistent user data must not be stored on the user's local disk. The cloud migration is in progress; see the status notice below before using real personal data.
+## 3 Operating Modes
 
-## Important implementation status
+1. **Zero-Cost Browser Mode (Default on GitHub Pages — No Sign-Up Required)**
+   - Click **Get started free** / **Start free — no sign-up** to enter immediately.
+   - All data (profile, jobs, parsed posts, company boards, memories, knowledge, interview sessions, pitch decks, application vault, and portal sign-in tracker) saves locally in your browser's `localStorage`.
+   - Client-side resume/PDF parsing auto-detects skills, and 1-click **Export Backup** downloads a portable JSON snapshot.
+2. **Local FastAPI Backend Mode (`localhost:8000`)**
+   - Unlocks live ATS discovery (`backend/agents/discovery_sources.py`), Playwright browser inspection & form auto-fill (`backend/agents/browser_agent.py`), Level-3 Gmail API/SMTP dispatch (`backend/agents/email_sender.py`), Python sandbox execution, and optional local **Ollama** (`llama3.2`) inference.
+3. **Optional Cloud Sync Mode (Vercel + Supabase)**
+   - Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (plus backend `SUPABASE_URL` / `SUPABASE_ANON_KEY`) to enable cross-device cloud persistence, auth, and durable task runs.
 
-The repository contains legacy SQLite/local-file persistence as well as the newly added cloud storage adapter, Supabase schema migration, quota reservation functions, and authenticated cloud document endpoints. The cloud adapter is not yet wired into every existing profile, memory, task, job, and knowledge endpoint. Until that migration and its tests are complete, this branch is **not yet a fully cloud-only product**. Do not upload sensitive personal data to the legacy endpoints.
+## 8-Agent Fleet (`Command OS`)
 
-See [Cloud Storage Setup](docs/CLOUD_STORAGE_SETUP.md), [Cloud Architecture](docs/ARCHITECTURE.md), [Product Vision](docs/PRODUCT_VISION.md), and [Roadmap](docs/ROADMAP.md).
+One command box (`frontend/src/lib/wishCommander.js`) routes natural-language wishes to 8 specialized agents:
 
-## Existing capabilities (not all migrated to cloud)
-
-1. **Neural Chat (Central Orchestrator):** Natural-language command center with direct paperclip file upload, live System Pulse metrics, and automatic local **Ollama** LLM grounding (`backend/agents/ollama_brain.py`) using your uploaded resume and SQLite memory.
-2. **Self-Evolve Studio & Auto-Heal Engine (`backend/agents/self_evolve.py`):**
-   - Runs real-time Python AST/`py_compile` diagnostics, SQLite `PRAGMA integrity_check`, Ollama detection, and Git snapshot monitoring.
-   - **Scan & Auto-Heal:** Repairs missing runtime directories and restores corrupted plugin code from Git automatically.
-   - **Develop with a Prompt:** Generates live FastAPI feature endpoints inside `backend/agents/custom_plugins.py`, verifies syntax before writing, commits a Git rollback snapshot, and hot-reloads while running.
-3. **Global AI Job Hunter (`backend/agents/job_hunter.py`):** Open to **any person, any role, anywhere in the world** (remote or on-site). Includes an editable **Global Candidate Profile**, dynamic relevance scoring, **Hidden Jobs Radar** (LinkedIn, X, and ATS Boolean X-Ray queries), one-tap **Apply-with-Me** tailored email drafts, **Warm Referral** outreach drafting & tracking, and duplicate-application prevention.
-4. **Intelligent Browser & Form Auto-Fill (`backend/agents/browser_agent.py`):** Uses **Playwright Chromium** (with automatic lightweight HTTP form-inspector fallback) to read webpages, detect interactive form fields, auto-fill from profile (Level 2 Preview), and require explicit Level 3 confirmation before submitting. Never fills passwords or bypasses CAPTCHA/MFA.
-5. **Legacy File Context (`backend/agents/file_context.py`):** Existing upload, pasted context, and authorized local folder features are SQLite/local-filesystem backed and are pending cloud migration. New authenticated cloud upload/list/download/delete endpoints are available under `/api/cloud/files`.
-6. **4-Level Permission Guardrails & Memory (`docs/PERMISSIONS.md`):** Persistent SQLite memory with full inspect/add/delete controls, Assistant vs. Autonomous Mode toggle, and a complete agent activity audit log.
-
-## Tech Stack (100% Free-First)
-
-- **Frontend:** React 19, Vite, Tailwind CSS v4, Lucide Icons
-- **Backend:** Python, FastAPI, Uvicorn (`--reload`), Pydantic; legacy SQLite endpoints are being migrated to Supabase
-- **Structured cloud data:** Supabase Postgres + Supabase Auth
-- **File storage:** Private Cloudflare R2 bucket with signed downloads and quota controls
-- **Local AI inference (optional):** Ollama; not used as persistent user-data storage
-- **Browser Automation:** Playwright Chromium + HTTP Form Inspector fallback
-- **Document Parsing:** `pypdf`, `python-docx`, `python-multipart`
-- **Cloud SDKs:** Supabase Python SDK and boto3 (S3-compatible R2 API)
+| # | Agent | What It Does |
+|---|-------|--------------|
+| 1 | **Wish Commander** | Master router & workflow orchestrator across all tabs and agents |
+| 2 | **Multi-Portal Job Scout** | Manages 24+ India & Global Greenhouse/Lever company boards + 4 public APIs (`frontend/src/data/jobSources.json`) |
+| 3 | **Radar & Post Parser** | 8 one-click X-Ray Radar searches (LinkedIn, Naukri, X, Instagram, Wellfound, Internshala, Direct ATS, LinkedIn Referrers) + Instant Paste-Any-Post Parser |
+| 4 | **Auto-Apply & Outreach** | Builds tailored, resume-grounded application emails (`mailto:` in browser mode; Level-3 Gmail API/SMTP with backend) |
+| 5 | **Warm Referral Agent** | Crafts 3-line referral notes + LinkedIn insider/alumni search queries |
+| 6 | **AI Interview Partner** | Interactive 4-round mock interview coach (Hiring Manager, Technical/Craft, Behavioral STAR, Product & Ownership) with live 0–98 scoring & follow-ups |
+| 7 | **Pitch Deck & Site Manager** | Generates a 5-slide candidate pitch deck with full-screen Present Mode and handles board/profile/backup commands |
+| 8 | **Portal Sign-In & Auto-Fill** | Tracks 10 job portals (never stores passwords), stores a local Master Application Vault, provides 1-click Copy Chips / ATS Sheet, and generates a self-contained **1-Click Auto-Fill Bookmarklet** |
 
 ## Project Structure
 
 ```text
 personal-ai-agent/
+├── LICENSE                                  # MIT Open-Source License
 ├── README.md
-├── .gitignore
-├── docs/
-│   ├── ARCHITECTURE.md        # Cloud-first topology, security and API contract
-│   ├── CLOUD_STORAGE_SETUP.md # Supabase + R2 setup and free-quota safeguards
-│   ├── MULTI_AGENT_RUNTIME.md # Specialist registry and bounded DAG execution
-│   ├── PRODUCT_VISION.md      # Non-negotiable product requirements
-│   ├── PERMISSIONS.md         # 4-level autonomy matrix & security guarantees
-│   └── ROADMAP.md             # 8-phase incremental build checklist
-├── backend/
-│   ├── main.py                # FastAPI server & REST APIs
-│   ├── database.py            # Legacy SQLite schema (migration in progress)
-│   ├── cloud_storage.py       # Supabase Auth/data + Cloudflare R2 adapter
-│   ├── migrations/            # Supabase Postgres schema and RLS policies
-│   ├── requirements.txt       # Python dependencies
-│   └── agents/
-│       ├── orchestrator.py    # Central AI Orchestrator
-│       ├── ollama_brain.py    # Local Ollama LLM connector (resume + memory grounded)
-│       ├── self_evolve.py     # Diagnostics, Auto-Heal & Prompt-to-Code engine
-│       ├── custom_plugins.py  # Hot-pluggable router for self-evolved features
-│       ├── job_hunter.py      # Agent 1: AI Job Hunter
-│       ├── browser_agent.py   # Agent 2: Playwright Browser & Form Auto-Fill
-│       └── file_context.py    # Uploads, pasted context & authorized Mac folders
-└── frontend/
-    ├── package.json
-    ├── vite.config.js
-    └── src/
-        ├── App.jsx            # 6-tab Neural AI OS dashboard
-        └── index.css          # Dark glassmorphic neural theme
+├── vercel.json                              # Optional Vercel serverless config
+├── .github/workflows/deploy-pages.yml       # Auto-deploys frontend/dist on push to main
+├── frontend/
+│   ├── package.json
+│   ├── vite.config.js
+│   └── src/
+│       ├── App.jsx                          # Browser / Local / Supabase mode orchestrator
+│       ├── data/
+│       │   └── jobSources.json              # 4 public APIs + 24+ company boards + 8 Radar portals
+│       ├── lib/
+│       │   ├── browserWorkspace.js          # Zero-cost localStorage state, JSON export, resume parser
+│       │   ├── portalAutofill.js            # 10-portal tracker, vault helpers & 1-click bookmarklet
+│       │   ├── wishCommander.js             # 8-agent fleet & natural-language wish router
+│       │   └── supabase.js                  # Optional Supabase Auth client
+│       └── components/
+│           ├── LandingPage.jsx              # Editorial landing page (direct zero-signup launch)
+│           ├── AuthModal.jsx                # Zero-Cost Free Mode card (no .env error wall)
+│           ├── WorkspaceApp.jsx             # Main tabbed workspace shell
+│           ├── CommandCenterTab.jsx         # One-Wish bar, 8-agent fleet, Radar, Boards, Interview, Pitch Deck
+│           ├── PortalAutofillPanel.jsx      # Portal sign-in tracker, vault & 1-click bookmarklet
+│           └── JobHunterWorkspace.jsx       # Job tracker, Ready-to-Send queue & durable runs
+└── backend/
+    ├── main.py                              # FastAPI server & REST APIs
+    ├── agents/                              # Job discovery, email sender, browser, coding, self-evolve
+    ├── migrations/                          # Optional Supabase Postgres schema & RLS policies
+    └── tests/                               # 62 automated unit & hardening tests
 ```
 
-## Quick Start (macOS)
+## Quick Start
 
-The existing local development workflow is retained temporarily for legacy UI/backend development. It is not the final cloud-only deployment. Configure Supabase and R2 using [Cloud Storage Setup](docs/CLOUD_STORAGE_SETUP.md) before testing the new authenticated cloud file endpoints. The full profile, memory, task, job, and knowledge migration is still pending. The specialist registry and first bounded executor are documented in [Multi-Agent Runtime](docs/MULTI_AGENT_RUNTIME.md); only research, public-page browsing, and read-only diagnostics are executable in this first milestone.
-
-Open two terminal tabs inside `personal-ai-agent/`:
-
+### Frontend (Zero-Cost Browser Mode)
 ```bash
-# Tab 1 — Start FastAPI backend with live hot-reload (port 8000)
+cd frontend
+npm install
+npm run dev
+```
+
+### Optional Local Backend (FastAPI + Ollama + Playwright)
+```bash
 cd backend
 source .venv/bin/activate
 uvicorn main:app --reload --port 8000
 ```
 
+### Verification
 ```bash
-# Tab 2 — Start React + Vite Neural AI OS (port 5173)
-cd frontend
-npm run dev
+# Frontend production build
+cd frontend && npm run build
+
+# Backend test suite (62 tests)
+PYTHONPATH=backend backend/.venv/bin/python -m unittest discover -s backend/tests -v
 ```
 
-Optional — Enable 100% local AI reasoning with **Ollama**:
-```bash
-ollama pull llama3.2
-```
+## Security & Free-Tier Boundaries
+
+- **Zero passwords stored:** The Portal Sign-In & Auto-Fill agent never asks for, saves, or handles passwords, OTPs, 2FA codes, or session cookies. Users sign in safely in their own browser, confirm readiness, and use the local bookmarklet.
+- **Zero blind submissions:** Application emails and the Auto-Fill Bookmarklet never auto-submit—every send/submit requires explicit user review.
+- **Browser-only limits:** Static hosting on GitHub Pages stores data locally per browser (use JSON Export/Import to move across devices) and cannot bypass LinkedIn/Naukri/Instagram logins or Lever CORS restrictions without running the backend.
+- **Deterministic vs. LLM:** In browser-only mode without an API key, the Wish Commander, Post Parser, Interview Partner, and Pitch Deck run on deterministic rules. Add a session Gemini API key or connect local Ollama for LLM reasoning.
+
+## License
+
+Released under the [MIT License](LICENSE).

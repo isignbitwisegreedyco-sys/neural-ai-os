@@ -1,7 +1,8 @@
 import defaultSources from "../data/jobSources.json";
 import { DEFAULT_VAULT } from "./portalAutofill";
 
-const STORAGE_KEY = "neural_ekwish_workspace_v2";
+const STORAGE_KEY = "neural_career_os_workspace_v2";
+const LEGACY_STORAGE_KEY = "neural_ekwish_workspace_v2";
 
 export function createDefaultBrowserState(overrides = {}) {
   return {
@@ -38,7 +39,7 @@ export function createDefaultBrowserState(overrides = {}) {
         role: "assistant",
         agent_name: "Wish Commander",
         content:
-          "Welcome to Zero-Cost Multi-Agent Career OS. No sign-in or server required—everything saves in your browser automatically.\n\nType one wish (for example: \"hunt react jobs\", \"add board stripe\", \"start mock interview for product manager\", or \"build pitch deck for razorpay\") and I will route the right specialist agents.",
+          "Welcome to Zero-Cost Multi-Agent Career OS. No sign-in or server required—everything saves in your browser automatically.\n\nType one wish (for example: \"hunt react jobs\", \"portal sign in & auto fill\", \"add board stripe\", \"start mock interview for product manager\", or \"build pitch deck for razorpay\") and I will route the right specialist agents.",
         created_at: new Date().toISOString(),
       },
     ],
@@ -55,7 +56,9 @@ export function createDefaultBrowserState(overrides = {}) {
 
 export function loadBrowserState(overrides = {}) {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw =
+      window.localStorage.getItem(STORAGE_KEY) ||
+      window.localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return createDefaultBrowserState(overrides);
     const parsed = JSON.parse(raw);
     const base = createDefaultBrowserState(overrides);
