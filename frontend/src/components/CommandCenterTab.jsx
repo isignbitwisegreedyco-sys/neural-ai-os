@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import PortalAutofillPanel from "./PortalAutofillPanel";
 import {
   Bot,
   Briefcase,
@@ -9,6 +10,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  KeyRound,
   Mail,
   Maximize2,
   Mic,
@@ -32,6 +34,7 @@ import {
 } from "../lib/wishCommander";
 
 const QUICK_WISHES = [
+  "Portal sign in & auto fill",
   "Hunt jobs and prep apply & referral drafts",
   "Open radar for LinkedIn, Naukri & Instagram",
   "Start mock interview for Stripe",
@@ -59,6 +62,10 @@ export default function CommandCenterTab({
   onSetPitchDeck,
   onAppendAgentLog,
   onExportBackup,
+  applicationVault = {},
+  portalSessions = {},
+  onUpdateVault,
+  onTogglePortalSession,
   onOpenRadarQuery,
   onOpenMailto,
   onNavigateTab,
@@ -238,7 +245,7 @@ export default function CommandCenterTab({
               <Wand2 className="h-3.5 w-3.5" /> One-Wish Multi-Agent Commander · Zero-Cost Open Source
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              One command to run all 7 career &amp; website agents.
+              One command to run all 8 career &amp; website agents.
             </h1>
           </div>
           <div className="flex items-center gap-2">
@@ -339,6 +346,7 @@ export default function CommandCenterTab({
           { id: "radar", label: "Radar & Paste-Post Parser", icon: Radar },
           { id: "sources", label: `Multi-Portal Boards (${enabledBoardsCount}/${companyBoards.length})`, icon: Briefcase },
           { id: "interview", label: "AI Interview Partner", icon: Mic },
+          { id: "autofill", label: "Portal Sign-In & Auto-Fill", icon: KeyRound },
           { id: "deck", label: "5-Slide Pitch Deck", icon: Presentation },
         ].map((item) => {
           const Icon = item.icon;
@@ -360,6 +368,19 @@ export default function CommandCenterTab({
           );
         })}
       </div>
+
+      {/* PANEL 0: PORTAL SIGN-IN & ONE-CLICK AUTO-FILL AGENT */}
+      {panel === "autofill" && (
+        <PortalAutofillPanel
+          profile={profile}
+          applicationVault={applicationVault}
+          portalSessions={portalSessions}
+          onUpdateVault={onUpdateVault}
+          onTogglePortalSession={onTogglePortalSession}
+          onUpdateProfileFields={onUpdateProfileFields}
+          onOpenRadarQuery={onOpenRadarQuery}
+        />
+      )}
 
       {/* PANEL A: RADAR & INSTANT POST PARSER (LinkedIn, Naukri, X, Instagram, Wellfound, Internshala) */}
       {panel === "radar" && (

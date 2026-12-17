@@ -48,6 +48,13 @@ export const AGENT_FLEET = [
     scope: "Generates full-screen candidate pitch slides and manages company boards, profile rules, and workspace exports.",
     color: "bg-cyan-700 text-white",
   },
+  {
+    id: "portal_auth_agent",
+    name: "Portal Sign-In & Auto-Fill",
+    role: "One-Click Portal & Form Filler",
+    scope: "Tracks signed-in portals (zero passwords stored) and generates a 1-click bookmarklet + ATS vault to fill job forms after you confirm sign-in.",
+    color: "bg-indigo-600 text-white",
+  },
 ];
 
 export function buildMailtoUrl(to, subject, body) {
@@ -437,6 +444,36 @@ export async function executeWishCommand(wishText, context) {
     };
   }
 
+  // 5b. Portal Sign-In & One-Click Auto-Fill Agent
+  if (
+    lower.includes("sign in") ||
+    lower.includes("signin") ||
+    lower.includes("sign up") ||
+    lower.includes("signup") ||
+    lower.includes("login") ||
+    lower.includes("log in") ||
+    lower.includes("autofill") ||
+    lower.includes("auto fill") ||
+    lower.includes("auto-fill") ||
+    lower.includes("bookmarklet") ||
+    lower.includes("vault") ||
+    lower.includes("fill all") ||
+    (lower.includes("portal") && lower.includes("fill"))
+  ) {
+    actions.focusPanel = "autofill";
+    trace.push({
+      agent: "portal_auth_agent",
+      status: "done",
+      detail: "Opened Portal Sign-In Tracker, Master Application Vault & 1-Click Auto-Fill Bookmarklet.",
+    });
+    return {
+      summary:
+        "Opened the Portal Sign-In & Auto-Fill agent. Open any job portal to sign in/sign up yourself (no passwords are ever stored here), click Confirm Signed In, and use your 1-click Auto-Fill Bookmarklet or copy chips to fill every application form instantly.",
+      trace,
+      actions,
+    };
+  }
+
   // 6. Radar & Post Parser
   if (lower.includes("radar") || lower.includes("paste") || lower.includes("linkedin") || lower.includes("naukri") || lower.includes("instagram")) {
     actions.focusPanel = "radar";
@@ -489,6 +526,7 @@ export async function executeWishCommand(wishText, context) {
       `• "Start mock interview for Stripe" — launches interactive AI Interview Partner\n` +
       `• "Build pitch deck for Groww" — generates a 5-slide full-screen candidate pitch\n` +
       `• "Open radar" — opens LinkedIn/Naukri/X/Instagram Radar + Post Parser\n` +
+      `• "Portal sign in & auto fill" — opens the 1-Click Portal Tracker & Auto-Fill Bookmarklet\n` +
       `• "Export backup" — downloads your full workspace JSON`,
     trace,
     actions,

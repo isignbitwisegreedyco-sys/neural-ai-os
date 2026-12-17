@@ -1,4 +1,5 @@
 import defaultSources from "../data/jobSources.json";
+import { DEFAULT_VAULT } from "./portalAutofill";
 
 const STORAGE_KEY = "neural_ekwish_workspace_v2";
 
@@ -47,6 +48,8 @@ export function createDefaultBrowserState(overrides = {}) {
     agentLogs: [],
     interviewSession: null,
     pitchDeck: null,
+    applicationVault: { ...DEFAULT_VAULT },
+    portalSessions: {},
   };
 }
 
@@ -60,6 +63,8 @@ export function loadBrowserState(overrides = {}) {
       ...base,
       ...parsed,
       profile: { ...base.profile, ...(parsed.profile || {}) },
+      applicationVault: { ...base.applicationVault, ...(parsed.applicationVault || {}) },
+      portalSessions: parsed.portalSessions && typeof parsed.portalSessions === "object" ? parsed.portalSessions : {},
       companyBoards: Array.isArray(parsed.companyBoards) && parsed.companyBoards.length
         ? parsed.companyBoards
         : base.companyBoards,

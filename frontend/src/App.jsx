@@ -1238,6 +1238,30 @@ export default function App() {
     setBrowserState((prev) => ({ ...prev, agentLogs: [entry, ...(prev.agentLogs || []).slice(0, 29)] }));
   };
 
+  const handleUpdateVault = (fields) => {
+    setBrowserState((prev) => ({
+      ...prev,
+      applicationVault: { ...(prev.applicationVault || {}), ...fields },
+    }));
+  };
+
+  const handleTogglePortalSession = (portalId) => {
+    setBrowserState((prev) => {
+      const existing = prev.portalSessions?.[portalId];
+      const nextConfirmed = !existing?.confirmed;
+      return {
+        ...prev,
+        portalSessions: {
+          ...(prev.portalSessions || {}),
+          [portalId]: {
+            confirmed: nextConfirmed,
+            confirmed_at: nextConfirmed ? new Date().toISOString() : null,
+          },
+        },
+      };
+    });
+  };
+
   const handleExportBackup = () => {
     exportWorkspaceJson({ ...browserState, profile: profileForm, jobs: jobData.jobs || browserState.jobs });
     setJobNotice("Exported full workspace JSON backup.");
@@ -1373,6 +1397,10 @@ export default function App() {
       onSetPitchDeck={handleSetPitchDeck}
       onAppendAgentLog={handleAppendAgentLog}
       onExportBackup={handleExportBackup}
+      applicationVault={browserState.applicationVault}
+      portalSessions={browserState.portalSessions}
+      onUpdateVault={handleUpdateVault}
+      onTogglePortalSession={handleTogglePortalSession}
     />
   );
 }

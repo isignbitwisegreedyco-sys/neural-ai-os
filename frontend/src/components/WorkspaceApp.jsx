@@ -174,6 +174,10 @@ export default function WorkspaceApp({
   onSetPitchDeck,
   onAppendAgentLog,
   onExportBackup,
+  applicationVault = {},
+  portalSessions = {},
+  onUpdateVault,
+  onTogglePortalSession,
 }) {
   const [tab, setTab] = useState("command");
   const [showKeyBox, setShowKeyBox] = useState(false);
@@ -368,6 +372,10 @@ export default function WorkspaceApp({
             onSetPitchDeck={onSetPitchDeck}
             onAppendAgentLog={onAppendAgentLog}
             onExportBackup={onExportBackup}
+            applicationVault={applicationVault}
+            portalSessions={portalSessions}
+            onUpdateVault={onUpdateVault}
+            onTogglePortalSession={onTogglePortalSession}
             onOpenRadarQuery={openRadarQuery}
             onOpenMailto={openMailtoDraft}
             onNavigateTab={setTab}
