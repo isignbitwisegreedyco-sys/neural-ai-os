@@ -3,6 +3,19 @@ import LandingPage from "./components/LandingPage";
 import AuthModal from "./components/AuthModal";
 import WorkspaceApp from "./components/WorkspaceApp";
 import { getAccessToken, isSupabaseConfigured, signOutSupabase, supabase } from "./lib/supabase";
+import {
+  exportWorkspaceJson,
+  extractBrowserFileText,
+  extractSkillsFromText,
+  loadBrowserState,
+  saveBrowserState,
+} from "./lib/browserWorkspace";
+import {
+  buildApplicationDraft,
+  buildReferralDraft,
+  executeWishCommand,
+  scoreJobMatch,
+} from "./lib/wishCommander";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 
@@ -49,6 +62,11 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [authModal, setAuthModal] = useState(null);
   const [apiError, setApiError] = useState("");
+  const [browserState, setBrowserState] = useState(() => loadBrowserState());
+
+  useEffect(() => {
+    saveBrowserState(browserState);
+  }, [browserState]);
 
   // Cloud conversation & durable task runs
   const [activeConversationId, setActiveConversationId] = useState(null);
@@ -152,10 +170,36 @@ export default function App() {
     };
   }, []);
 
+  const syncFromBrowserState = (nextState) => {
+    const st = nextState || browserState;
+    setProfileForm(st.profile);
+    setJobData({ profile: st.profile, jobs: st.jobs || [] });
+    setReferrals(st.referrals || []);
+    setDocuments(st.documents || []);
+    setMemories(st.memories || []);
+    setKnowledge(st.knowledge || []);
+    setMessages(st.messages || []);
+    setHiddenRadar({
+      active_resume: st.profile?.resume_filename || "",
+      presets: (st.radarPortals || []).map((p) => ({
+        label: p.name,
+        query: p.queryTemplate
+          .replace(/\{role\}/g, st.profile?.target_role || "Software Engineer")
+          .replace(/\{location\}/g, st.profile?.target_location || "India")
+          .replace(/\{company\}/g, (st.profile?.followed_companies || "Groww").split(",")[0].trim()),
+      })),
+    });
+  };
+
   const loadAll = async (overrideUser) => {
     const activeUser = overrideUser || user;
     if (!activeUser) return;
     setApiError("");
+
+    if (activeUser.authProvider === "browser") {
+      syncFromBrowserState(browserState);
+      return;
+    }
 
     const isCloudAuth = activeUser.authProvider === "supabase" && Boolean(activeUser.accessToken);
     const reqOpts = isCloudAuth ? { accessToken: activeUser.accessToken } : {};
@@ -283,7 +327,34 @@ export default function App() {
     if (activeUserId) loadAll(user);
   }, [activeUserId]);
 
+  const handleLaunchBrowserWorkspace = (overrides = {}) => {
+    const merged = {
+      ...browserState,
+      profile: {
+        ...browserState.profile,
+        ...(overrides.name ? { candidate_name: overrides.name } : {}),
+        ...(overrides.email ? { candidate_email: overrides.email } : {}),
+        ...(overrides.target_role ? { target_role: overrides.target_role } : {}),
+      },
+    };
+    setBrowserState(merged);
+    syncFromBrowserState(merged);
+    setUser({
+      id: "browser-guest",
+      name: merged.profile.candidate_name || "Guest Builder",
+      email: merged.profile.candidate_email || "",
+      authProvider: "browser",
+      target_role: merged.profile.target_role,
+      target_location: merged.profile.target_location,
+    });
+    setAuthModal(null);
+  };
+
   const handleAuthenticate = async (account) => {
+    if (account.authProvider === "browser") {
+      handleLaunchBrowserWorkspace(account);
+      return;
+    }
     if (account.authProvider === "local") {
       await apiFetch("/api/health");
     }
@@ -325,6 +396,46 @@ export default function App() {
     setSending(true);
     setInput("");
     try {
+      if (user?.authProvider === "browser") {
+        const userMsg = {
+          id: `u-${Date.now()}`,
+          role: "user",
+          content: text,
+          created_at: new Date().toISOString(),
+        };
+        const res = await executeWishCommand(text, {
+          profile: browserState.profile,
+          companyBoards: browserState.companyBoards,
+        });
+        const botMsg = {
+          id: `a-${Date.now() + 1}`,
+          role: "assistant",
+          agent_name: "Wish Commander",
+          content: res.summary,
+          thinking_trace: res.trace.map((t) => `[${t.agent}] ${t.detail}`).join("\n"),
+          created_at: new Date().toISOString(),
+        };
+        const nextState = {
+          ...browserState,
+          messages: [...(browserState.messages || []), userMsg, botMsg],
+          companyBoards: res.actions.addBoard
+            ? [res.actions.addBoard, ...(browserState.companyBoards || [])]
+            : browserState.companyBoards,
+          profile: res.actions.updateProfile
+            ? { ...browserState.profile, ...res.actions.updateProfile }
+            : browserState.profile,
+          interviewSession: res.actions.setInterviewSession || browserState.interviewSession,
+          pitchDeck: res.actions.setPitchDeck || browserState.pitchDeck,
+          agentLogs: [
+            { id: `log-${Date.now()}`, wish: text, summary: res.summary, trace: res.trace, created_at: new Date().toISOString() },
+            ...(browserState.agentLogs || []).slice(0, 29),
+          ],
+        };
+        if (res.actions.exportBackup) exportWorkspaceJson(nextState);
+        setBrowserState(nextState);
+        syncFromBrowserState(nextState);
+        return;
+      }
       if (user?.authProvider === "supabase" && activeConversationId) {
         await apiFetch("/api/cloud/chat", {
           method: "POST",
@@ -363,6 +474,13 @@ export default function App() {
 
   // Durable India-Priority + Global Job & Referral Hunter execution
   const handleRunGlobalJobHunter = async () => {
+    if (user?.authProvider === "browser") {
+      const enabledCount = (browserState.companyBoards || []).filter((b) => b.enabled).length;
+      setJobNotice(
+        `Browser Mode active: ${enabledCount} company boards & 8 Radar portals are armed. Click any Radar portal or paste a hiring post in Command OS to build instant Apply + Referral drafts (connect the FastAPI backend for live ATS scraping).`
+      );
+      return { status: "browser_ready", enabled_boards: enabledCount };
+    }
     const skillsList = (profileForm.skills_summary || "")
       .split(",")
       .map((s) => s.trim())
@@ -496,6 +614,21 @@ export default function App() {
   };
 
   const handleLearnKnowledge = async (payload) => {
+    if (user?.authProvider === "browser") {
+      const item = {
+        id: `know-${Date.now()}`,
+        title: payload.title,
+        summary: payload.content,
+        content_text: payload.content,
+        source_type: payload.source_type || "note",
+        created_at: new Date().toISOString(),
+      };
+      const next = { ...browserState, knowledge: [item, ...(browserState.knowledge || [])] };
+      setBrowserState(next);
+      syncFromBrowserState(next);
+      setChatNotice(`Saved '${item.title}' in your browser knowledge base.`);
+      return { knowledge: item };
+    }
     if (user?.authProvider === "supabase") {
       const res = await apiFetch("/api/cloud/knowledge", {
         method: "POST",
@@ -518,6 +651,12 @@ export default function App() {
   };
 
   const handleDeleteKnowledge = async (id) => {
+    if (user?.authProvider === "browser") {
+      const next = { ...browserState, knowledge: (browserState.knowledge || []).filter((k) => k.id !== id) };
+      setBrowserState(next);
+      syncFromBrowserState(next);
+      return;
+    }
     const endpoint = user?.authProvider === "supabase" ? `/api/cloud/knowledge/${id}` : `/api/knowledge/${id}`;
     await apiFetch(endpoint, { method: "DELETE" });
     await loadAll();
@@ -657,6 +796,13 @@ export default function App() {
   const handleSaveProfile = async (e) => {
     e.preventDefault();
     try {
+      if (user?.authProvider === "browser") {
+        const next = { ...browserState, profile: { ...browserState.profile, ...profileForm } };
+        setBrowserState(next);
+        syncFromBrowserState(next);
+        setJobNotice("Profile saved in your browser (zero cost, instant).");
+        return;
+      }
       if (user?.authProvider === "supabase") {
         await apiFetch("/api/cloud/profile", {
           method: "PUT",
@@ -680,6 +826,35 @@ export default function App() {
     e.preventDefault();
     if (!jobForm.company.trim() || !jobForm.title.trim()) return;
     try {
+      if (user?.authProvider === "browser") {
+        const { score, matchedSkills } = scoreJobMatch(
+          `${jobForm.title} ${jobForm.company} ${jobForm.notes}`,
+          browserState.profile
+        );
+        const newJob = {
+          id: `job-${Date.now()}`,
+          title: jobForm.title.trim(),
+          company: jobForm.company.trim(),
+          location: jobForm.location || "India / Remote",
+          source: jobForm.source || "Manual Entry",
+          sponsorship_note: jobForm.sponsorship_note || "",
+          notes: jobForm.notes || "",
+          status: "ready_to_send",
+          match_score: score,
+          matched_skills: matchedSkills,
+          created_at: new Date().toISOString(),
+        };
+        newJob.details = {
+          application_email: buildApplicationDraft(newJob, browserState.profile),
+          referral_draft: buildReferralDraft(newJob, browserState.profile),
+        };
+        const next = { ...browserState, jobs: [newJob, ...(browserState.jobs || [])] };
+        setBrowserState(next);
+        syncFromBrowserState(next);
+        setJobNotice(`Added ${newJob.title} at ${newJob.company} (${score}% match) with Apply + Referral drafts.`);
+        setJobForm((p) => ({ ...p, title: "", company: "", notes: "" }));
+        return;
+      }
       if (user?.authProvider === "supabase") {
         const res = await apiFetch("/api/cloud/jobs", {
           method: "POST",
@@ -709,6 +884,15 @@ export default function App() {
 
   const handleJobStatus = async (jobId, status) => {
     try {
+      if (user?.authProvider === "browser") {
+        const next = {
+          ...browserState,
+          jobs: (browserState.jobs || []).map((j) => (j.id === jobId ? { ...j, status } : j)),
+        };
+        setBrowserState(next);
+        syncFromBrowserState(next);
+        return;
+      }
       const endpoint = user?.authProvider === "supabase" ? `/api/cloud/jobs/${jobId}` : `/api/jobs/${jobId}`;
       await apiFetch(endpoint, { method: "PATCH", body: JSON.stringify({ status }) });
       await loadAll();
@@ -768,6 +952,26 @@ export default function App() {
 
   const handleBuildDraftPair = async (job, findReferrers = true) => {
     try {
+      if (user?.authProvider === "browser") {
+        const appEmail = buildApplicationDraft(job, browserState.profile);
+        const refDraft = buildReferralDraft(job, browserState.profile);
+        const updatedDetails = {
+          ...(job.details || {}),
+          application_email: appEmail,
+          referral_draft: refDraft,
+          referral_drafts: [refDraft],
+        };
+        const next = {
+          ...browserState,
+          jobs: (browserState.jobs || []).map((j) =>
+            j.id === job.id ? { ...j, status: "ready_to_send", details: updatedDetails } : j
+          ),
+        };
+        setBrowserState(next);
+        syncFromBrowserState(next);
+        setJobNotice(`Prepared Apply + Referral pair for ${job.title} at ${job.company}.`);
+        return { application_email: appEmail, referral_drafts: [refDraft] };
+      }
       const res = await apiFetch("/api/jobs/draft-pair", {
         method: "POST",
         body: JSON.stringify({
@@ -814,6 +1018,14 @@ export default function App() {
 
   const handleReadySendEmail = async (payload) => {
     try {
+      if (user?.authProvider === "browser") {
+        openMailtoDraft(payload.to_email || "", payload.subject || "", payload.body || "");
+        if (payload.job_id) {
+          await handleJobStatus(payload.job_id, "applied");
+        }
+        setJobNotice("Opened your email client with the tailored draft (review & press Send).");
+        return { sent: false, status: "mailto_opened" };
+      }
       const res = await apiFetch("/api/jobs/ready-send", {
         method: "POST",
         body: JSON.stringify(payload),
@@ -833,6 +1045,19 @@ export default function App() {
 
   const handleAddMemory = async (payload) => {
     try {
+      if (user?.authProvider === "browser") {
+        const item = {
+          id: `mem-${Date.now()}`,
+          category: payload.category || "career",
+          key_name: payload.key_name,
+          value: payload.value,
+          updated_at: new Date().toISOString(),
+        };
+        const next = { ...browserState, memories: [item, ...(browserState.memories || [])] };
+        setBrowserState(next);
+        syncFromBrowserState(next);
+        return;
+      }
       if (user?.authProvider === "supabase") {
         await apiFetch("/api/cloud/memory", {
           method: "POST",
@@ -853,6 +1078,12 @@ export default function App() {
 
   const handleDeleteMemory = async (id) => {
     try {
+      if (user?.authProvider === "browser") {
+        const next = { ...browserState, memories: (browserState.memories || []).filter((m) => m.id !== id) };
+        setBrowserState(next);
+        syncFromBrowserState(next);
+        return;
+      }
       const endpoint = user?.authProvider === "supabase" ? `/api/cloud/memory/${id}` : `/api/memory/${id}`;
       await apiFetch(endpoint, { method: "DELETE" });
       await loadAll();
@@ -864,6 +1095,42 @@ export default function App() {
   const handleFileUpload = async (file, markResume, target = "files") => {
     if (!file) return;
     try {
+      if (user?.authProvider === "browser") {
+        const extracted = await extractBrowserFileText(file);
+        const detectedSkills = extractSkillsFromText(extracted);
+        const doc = {
+          id: `doc-${Date.now()}`,
+          filename: file.name,
+          doc_type: markResume ? "resume" : "context",
+          is_resume: Boolean(markResume),
+          size_bytes: file.size,
+          extracted_preview: extracted.slice(0, 400),
+          created_at: new Date().toISOString(),
+        };
+        const existingSkills = (browserState.profile.skills_summary || "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const mergedSkills = Array.from(new Set([...existingSkills, ...detectedSkills])).join(", ");
+        const next = {
+          ...browserState,
+          documents: [doc, ...(browserState.documents || [])],
+          profile: markResume
+            ? {
+                ...browserState.profile,
+                resume_filename: file.name,
+                resume_text: extracted,
+                skills_summary: mergedSkills || browserState.profile.skills_summary,
+              }
+            : browserState.profile,
+        };
+        setBrowserState(next);
+        syncFromBrowserState(next);
+        const msg = `Parsed '${file.name}' in browser${detectedSkills.length ? ` · auto-detected ${detectedSkills.length} skills` : ""}.`;
+        if (target === "chat") setChatNotice(msg);
+        else setFileNotice(msg);
+        return;
+      }
       const fd = new FormData();
       fd.append("file", file);
       fd.append("doc_type", markResume ? "resume" : "context");
@@ -881,6 +1148,12 @@ export default function App() {
 
   const handleDeleteDoc = async (id) => {
     try {
+      if (user?.authProvider === "browser") {
+        const next = { ...browserState, documents: (browserState.documents || []).filter((d) => d.id !== id) };
+        setBrowserState(next);
+        syncFromBrowserState(next);
+        return;
+      }
       const endpoint = user?.authProvider === "supabase" ? `/api/cloud/files/${id}` : `/api/files/${id}`;
       await apiFetch(endpoint, { method: "DELETE" });
       await loadAll();
@@ -889,12 +1162,93 @@ export default function App() {
     }
   };
 
+  // Multi-Agent Command OS callbacks (work in Browser, Local, and Cloud modes)
+  const handleAddBoard = (board) => {
+    setBrowserState((prev) => ({ ...prev, companyBoards: [board, ...(prev.companyBoards || [])] }));
+    setJobNotice(`Added ${board.company} (${board.provider}) to your career board catalog.`);
+  };
+
+  const handleToggleBoard = (boardId) => {
+    setBrowserState((prev) => ({
+      ...prev,
+      companyBoards: (prev.companyBoards || []).map((b) => (b.id === boardId ? { ...b, enabled: !b.enabled } : b)),
+    }));
+  };
+
+  const handleRemoveBoard = (boardId) => {
+    setBrowserState((prev) => ({
+      ...prev,
+      companyBoards: (prev.companyBoards || []).filter((b) => b.id !== boardId),
+    }));
+  };
+
+  const handleAddParsedJob = async (parsedJob) => {
+    if (user?.authProvider === "browser") {
+      const next = { ...browserState, jobs: [parsedJob, ...(browserState.jobs || [])] };
+      setBrowserState(next);
+      syncFromBrowserState(next);
+      setJobNotice(`Saved parsed opportunity: ${parsedJob.title} at ${parsedJob.company} (${parsedJob.match_score}% match).`);
+      return;
+    }
+    try {
+      if (user?.authProvider === "supabase") {
+        await apiFetch("/api/cloud/jobs", {
+          method: "POST",
+          body: JSON.stringify({
+            title: parsedJob.title,
+            company: parsedJob.company,
+            location: parsedJob.location,
+            status: "ready_to_send",
+            details: parsedJob.details || {},
+          }),
+        });
+      } else {
+        await apiFetch("/api/jobs", {
+          method: "POST",
+          body: JSON.stringify({
+            title: parsedJob.title,
+            company: parsedJob.company,
+            location: parsedJob.location,
+            source: parsedJob.source,
+            notes: parsedJob.notes,
+          }),
+        });
+      }
+      setJobNotice(`Saved parsed opportunity: ${parsedJob.title} at ${parsedJob.company}.`);
+      await loadAll();
+    } catch (err) {
+      setApiError(err?.message || "Could not save parsed job.");
+    }
+  };
+
+  const handleUpdateProfileFields = (fields) => {
+    setProfileForm((prev) => ({ ...prev, ...fields }));
+    setBrowserState((prev) => ({ ...prev, profile: { ...prev.profile, ...fields } }));
+  };
+
+  const handleSetInterviewSession = (session) => {
+    setBrowserState((prev) => ({ ...prev, interviewSession: session }));
+  };
+
+  const handleSetPitchDeck = (deck) => {
+    setBrowserState((prev) => ({ ...prev, pitchDeck: deck }));
+  };
+
+  const handleAppendAgentLog = (entry) => {
+    setBrowserState((prev) => ({ ...prev, agentLogs: [entry, ...(prev.agentLogs || []).slice(0, 29)] }));
+  };
+
+  const handleExportBackup = () => {
+    exportWorkspaceJson({ ...browserState, profile: profileForm, jobs: jobData.jobs || browserState.jobs });
+    setJobNotice("Exported full workspace JSON backup.");
+  };
+
   if (!user) {
     return (
       <>
         <LandingPage
           onOpenAuth={(mode) => setAuthModal(mode)}
-          onTryDemo={() => setAuthModal("signup")}
+          onTryDemo={() => handleLaunchBrowserWorkspace()}
         />
         {authModal && (
           <AuthModal
@@ -1004,6 +1358,21 @@ export default function App() {
       filling={filling}
       handleFillForm={handleFillForm}
       browserNotice={browserNotice}
+      companyBoards={browserState.companyBoards}
+      publicApis={browserState.publicApis}
+      radarPortals={browserState.radarPortals}
+      interviewSession={browserState.interviewSession}
+      pitchDeck={browserState.pitchDeck}
+      agentLogs={browserState.agentLogs}
+      onAddBoard={handleAddBoard}
+      onToggleBoard={handleToggleBoard}
+      onRemoveBoard={handleRemoveBoard}
+      onAddParsedJob={handleAddParsedJob}
+      onUpdateProfileFields={handleUpdateProfileFields}
+      onSetInterviewSession={handleSetInterviewSession}
+      onSetPitchDeck={handleSetPitchDeck}
+      onAppendAgentLog={handleAppendAgentLog}
+      onExportBackup={handleExportBackup}
     />
   );
 }
