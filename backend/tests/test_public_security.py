@@ -352,6 +352,25 @@ class PublicApiHardeningTests(unittest.TestCase):
         for item in inserted_payloads:
             self.assertNotIn("AIza-ephemeral-user-key", str(item))
 
+    def test_cloud_public_config_exposes_only_anon_and_url(self):
+        with patch.dict(
+            os.environ,
+            {
+                "SUPABASE_URL": "https://demo.supabase.co",
+                "SUPABASE_ANON_KEY": "anon-public-key",
+                "SUPABASE_SERVICE_ROLE_KEY": "super-secret-service-role",
+                "R2_SECRET_ACCESS_KEY": "super-secret-r2",
+            },
+            clear=False,
+        ):
+            status, body, _ = self.req("GET", "/api/cloud/public-config")
+            self.assertEqual(status, 200, body)
+            self.assertTrue(body.get("configured"))
+            self.assertEqual(body.get("supabase_url"), "https://demo.supabase.co")
+            self.assertEqual(body.get("supabase_anon_key"), "anon-public-key")
+            self.assertNotIn("super-secret-service-role", json.dumps(body))
+            self.assertNotIn("super-secret-r2", json.dumps(body))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -666,6 +666,19 @@ def _extract_uploaded_text(filename: str, content: bytes) -> str:
     return ""
 
 
+@app.get("/api/cloud/public-config")
+def cloud_public_config() -> Dict[str, Any]:
+    """Return non-secret public Supabase URL + anon key so any frontend host can initialize auth dynamically."""
+    url = os.getenv("SUPABASE_URL", "").strip()
+    anon = os.getenv("SUPABASE_ANON_KEY", "").strip()
+    configured = bool(url and anon)
+    return {
+        "configured": configured,
+        "supabase_url": url if configured else "",
+        "supabase_anon_key": anon if configured else "",
+    }
+
+
 @app.get("/api/cloud/status")
 def cloud_storage_status() -> Dict[str, Any]:
     try:

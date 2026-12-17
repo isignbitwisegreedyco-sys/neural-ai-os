@@ -2,7 +2,13 @@ import React, { useEffect, useState } from "react";
 import LandingPage from "./components/LandingPage";
 import AuthModal from "./components/AuthModal";
 import WorkspaceApp from "./components/WorkspaceApp";
-import { getAccessToken, isSupabaseConfigured, signOutSupabase, supabase } from "./lib/supabase";
+import {
+  ensureSupabaseReady,
+  getAccessToken,
+  getSupabaseClient,
+  isSupabaseConfigured,
+  signOutSupabase,
+} from "./lib/supabase";
 import {
   exportWorkspaceJson,
   extractBrowserFileText,
@@ -74,6 +80,7 @@ function userFromSupabaseSession(session) {
 export default function App() {
   const [user, setUser] = useState(null);
   const [authModal, setAuthModal] = useState(null);
+  const [cloudAuthReady, setCloudAuthReady] = useState(isSupabaseConfigured);
   const [apiError, setApiError] = useState("");
   const [browserState, setBrowserState] = useState(() => loadBrowserState());
 
@@ -157,29 +164,47 @@ export default function App() {
   const [codeOutput, setCodeOutput] = useState(null);
   const [runningCode, setRunningCode] = useState(false);
 
-  // Subscribe to real Supabase Auth session
+  // Initialize Supabase Auth (build env or backend /api/cloud/public-config) and subscribe to session changes
   useEffect(() => {
-    if (!supabase) return undefined;
     let mounted = true;
-    supabase.auth.getSession().then(({ data }) => {
-      if (mounted && data?.session) {
-        setUser(userFromSupabaseSession(data.session));
-      }
-    });
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!session) {
-        setUser(null);
-        return;
-      }
-      const nextUser = userFromSupabaseSession(session);
-      setUser((prev) => {
-        if (prev && prev.id === nextUser.id && prev.accessToken === nextUser.accessToken) return prev;
-        return nextUser;
+    let subscription = null;
+
+    const attachClient = (client) => {
+      if (!client || !mounted) return;
+      setCloudAuthReady(true);
+      client.auth.getSession().then(({ data }) => {
+        if (mounted && data?.session) {
+          setUser(userFromSupabaseSession(data.session));
+        }
       });
-    });
+      const { data: listener } = client.auth.onAuthStateChange((_event, session) => {
+        if (!session) {
+          setUser((prev) => (prev?.authProvider === "browser" ? prev : null));
+          return;
+        }
+        const nextUser = userFromSupabaseSession(session);
+        setUser((prev) => {
+          if (prev && prev.id === nextUser.id && prev.accessToken === nextUser.accessToken) return prev;
+          return nextUser;
+        });
+      });
+      subscription = listener?.subscription || null;
+    };
+
+    const existing = getSupabaseClient();
+    if (existing) {
+      attachClient(existing);
+    } else {
+      ensureSupabaseReady(API_BASE).then(({ configured, client }) => {
+        if (mounted && configured && client) {
+          attachClient(client);
+        }
+      });
+    }
+
     return () => {
       mounted = false;
-      listener?.subscription?.unsubscribe();
+      subscription?.unsubscribe();
     };
   }, []);
 
@@ -1290,6 +1315,7 @@ export default function App() {
         {authModal && (
           <AuthModal
             initialMode={authModal}
+            supabaseReady={cloudAuthReady}
             onClose={() => setAuthModal(null)}
             onAuthenticate={handleAuthenticate}
           />
@@ -1303,7 +1329,7 @@ export default function App() {
       user={user}
       onLogout={handleLogout}
       isCloudDemo={false}
-      isSupabaseConfigured={isSupabaseConfigured}
+      isSupabaseConfigured={cloudAuthReady}
       apiError={apiError}
       onRefresh={() => loadAll()}
       agentRuns={agentRuns}
