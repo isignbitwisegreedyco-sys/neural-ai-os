@@ -211,6 +211,65 @@ class AiAgentAndPublicFixesTests(unittest.TestCase):
             self.assertFalse(bd_ok["sent"])
             self.assertIn("mail.google.com", bd_ok["compose_url"])
 
+    def test_page_copilot_summarizes_loaded_page_and_tailor_fetches_full_jd_for_role_match(self):
+        with patch.dict(os.environ, {"SUPABASE_URL": "https://demo.supabase.co", "SUPABASE_ANON_KEY": "anon"}, clear=False):
+            import main
+
+            copilot_msg = (
+                "Answer this question using the loaded webpage (https://httpbin.org/forms/post — httpbin.org/forms/post): "
+                "Summarize the form fields on this page\n"
+                "Detected Form Fields (3): custname [text], custtel [tel], custemail [email]\n\n"
+                "Webpage content:\nCustomer name Telephone E-mail address Pizza Size Delivery instructions"
+            )
+            st_cp, bd_cp, _ = _asgi_request(
+                main.app,
+                "POST",
+                "/api/ai/agent",
+                json_body={"message": copilot_msg, "profile": {"candidate_name": "Ankush", "skills_summary": "Python"}},
+            )
+            self.assertEqual(st_cp, 200, bd_cp)
+            self.assertTrue(any(t["tool"] == "page_copilot" for t in bd_cp["tool_trace"]))
+            self.assertFalse(any(t["tool"] == "url_inspector" for t in bd_cp["tool_trace"]))
+            self.assertEqual(bd_cp["actions"], {})
+            self.assertIn("custname [text]", bd_cp["reply"])
+            self.assertNotIn("Match Score", bd_cp["reply"])
+
+            full_jd = {
+                "final_url": "https://boards.greenhouse.io/razorpay/jobs/123",
+                "page_title": "Lead Software Development Engineer — Razorpay",
+                "cleanText": "Requirements: Python, FastAPI, PostgreSQL, Kubernetes, Redis, Docker, distributed microservices.",
+                "fields": [],
+                "links": [],
+                "hasPassword": False,
+                "hasCaptcha": False,
+            }
+            role_match_snippet = (
+                "Role match (software, engineer). Company: Razorpay. "
+                + ("Razorpay builds fintech payments infrastructure for merchants across India. " * 4)
+            )
+            self.assertGreater(len(role_match_snippet), 200)
+            with patch("main.inspect_public_url", return_value=full_jd):
+                st_tailor, bd_tailor, _ = _asgi_request(
+                    main.app,
+                    "POST",
+                    "/api/ai/tailor-job",
+                    json_body={
+                        "title": "Lead Software Development Engineer",
+                        "company": "Razorpay",
+                        "location": "Bengaluru, India",
+                        "snippet": role_match_snippet,
+                        "source_url": "https://boards.greenhouse.io/razorpay/jobs/123",
+                        "profile": {
+                            "candidate_name": "Ankush Sharma",
+                            "skills_summary": "Python, FastAPI, PostgreSQL",
+                            "resume_text": "Engineered Python FastAPI microservices backed by PostgreSQL.",
+                        },
+                    },
+                )
+            self.assertEqual(st_tailor, 200, bd_tailor)
+            self.assertIn("Python", bd_tailor["matched_skills"])
+            self.assertIn("Kubernetes", bd_tailor["missing_skills"])
+
 
 if __name__ == "__main__":
     unittest.main()

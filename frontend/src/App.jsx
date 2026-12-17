@@ -1062,7 +1062,7 @@ export default function App() {
         const res = await apiFetch("/api/ai/agent", {
           method: "POST",
           body: JSON.stringify({
-            message: `Answer this question using the loaded webpage (${browseResult.url} — ${browseResult.page_title}): ${question.trim()}\n\nWebpage content:\n${(browseResult.summary || browseResult.cleanText || "").slice(0, 5000)}`,
+            message: `Answer this question using the loaded webpage (${browseResult.url} — ${browseResult.page_title}): ${question.trim()}\nDetected Form Fields (${(browseResult.fields || []).length}): ${(browseResult.fields || []).map((f) => `${f.label || f.name || f.selector} [${f.type || f.tag || "text"}]`).join(", ") || "None"}\n\nWebpage content:\n${(browseResult.summary || browseResult.cleanText || "").slice(0, 5000)}`,
             profile: { ...browserState.profile, ...profileForm },
             jobs: (jobData.jobs || []).slice(0, 10),
             gemini_api_key: sessionGeminiKey,

@@ -278,7 +278,57 @@ def run_career_ai_agent(
     tool_findings: List[str] = []
     actions: Dict[str, Any] = {}
 
-    urls = _URL_IN_TEXT_RE.findall(text)
+    is_page_copilot = (
+        "answer this question using the loaded webpage" in lower
+        or "\nwebpage content:" in lower
+    )
+
+    urls = [] if is_page_copilot else _URL_IN_TEXT_RE.findall(text)
+    if is_page_copilot:
+        parts = re.split(r"\n+webpage content:\s*", text, maxsplit=1, flags=re.IGNORECASE)
+        header_block = parts[0]
+        page_ctx = parts[1].strip() if len(parts) > 1 else ""
+        header_lines = [ln.strip() for ln in header_block.splitlines() if ln.strip()]
+        first_line = header_lines[0] if header_lines else text
+        page_label = ""
+        if "(" in first_line and "): " in first_line:
+            page_label = first_line.split("(", 1)[1].split("):", 1)[0].strip()
+            question_part = first_line.split("): ", 1)[1].strip()
+        else:
+            question_part = first_line
+        fields_line = next((ln for ln in header_lines if ln.lower().startswith("detected form fields")), "")
+        field_items = []
+        if ":" in fields_line:
+            raw_fields = fields_line.split(":", 1)[1].strip()
+            if raw_fields and raw_fields.lower() != "none":
+                field_items = [item.strip() for item in raw_fields.split(",") if item.strip()]
+        sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", page_ctx) if s.strip()]
+        stop_words = {
+            "what", "this", "page", "from", "with", "that", "have", "about",
+            "summarize", "summary", "explain", "fields", "form", "loaded", "using",
+        }
+        keywords = [w for w in re.findall(r"[a-z0-9_+-]{3,}", question_part.lower()) if w not in stop_words]
+        matched_sentences = [s for s in sentences if any(k in s.lower() for k in keywords)][:5]
+        excerpt_lines = matched_sentences or sentences[:5]
+        tool_trace.append({
+            "agent": "Comet Page Copilot",
+            "tool": "page_copilot",
+            "status": "done",
+            "summary": f"Analyzed {page_label[:60] or 'loaded webpage'} ({len(field_items)} detected field(s)).",
+        })
+        copilot_parts = [f"Page Copilot — {page_label or 'Loaded Webpage'}\nQuestion: {question_part}"]
+        if field_items:
+            copilot_parts.append(
+                f"Detected Form Fields ({len(field_items)}):\n- " + "\n- ".join(field_items)
+            )
+        elif fields_line:
+            copilot_parts.append(fields_line)
+        if excerpt_lines:
+            copilot_parts.append("Relevant Page Details:\n- " + "\n- ".join(line[:280] for line in excerpt_lines))
+        elif page_ctx:
+            copilot_parts.append(f"Page Excerpt:\n{page_ctx[:700]}")
+        tool_findings.append("\n\n".join(copilot_parts))
+
     if urls:
         target_url = urls[0].rstrip(".,;)")
         try:
@@ -346,15 +396,17 @@ def run_career_ai_agent(
             })
             tool_findings.append(f"URL inspection blocked or failed for {target_url}: {exc}")
 
-    wants_referrals = any(k in lower for k in ("referral", "refer ", "referrer", "insider", "alumni", "dm "))
+    wants_referrals = False if is_page_copilot else any(k in lower for k in ("referral", "refer ", "referrer", "insider", "alumni", "dm "))
     wants_hunt = (
-        any(k in lower for k in ("find ", "hunt ", "search jobs", "openings", "job ", "jobs ", "roles ", "hiring "))
+        not is_page_copilot
+        and any(k in lower for k in ("find ", "hunt ", "search jobs", "openings", "job ", "jobs ", "roles ", "hiring "))
         and not urls
         and not wants_referrals
     )
-    wants_tailor = any(k in lower for k in ("tailor", "resume", "cv", "bullet", "cover letter", "gap", "rewrite"))
+    wants_tailor = False if is_page_copilot else any(k in lower for k in ("tailor", "resume", "cv", "bullet", "cover letter", "gap", "rewrite"))
     wants_research = (
-        any(k in lower for k in ("research", "salary", "ctc", "culture", "interview process", "compare", "web search"))
+        not is_page_copilot
+        and any(k in lower for k in ("research", "salary", "ctc", "culture", "interview process", "compare", "web search"))
         and not wants_hunt
         and not urls
     )
