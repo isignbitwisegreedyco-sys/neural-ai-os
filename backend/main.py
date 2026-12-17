@@ -1336,6 +1336,7 @@ class CareerAiAgentRequest(BaseModel):
     jobs: List[Dict[str, Any]] = Field(default_factory=list)
     history: List[Dict[str, str]] = Field(default_factory=list)
     boards: List[Dict[str, Any]] = Field(default_factory=list)
+    portal_mode: str = Field(default="", max_length=32)
     gemini_api_key: str = Field(default="", max_length=300)
     groq_api_key: str = Field(default="", max_length=300)
     preferred_provider: str = Field(default="auto", pattern="^(auto|gemini|groq)$")
@@ -1410,6 +1411,7 @@ async def career_ai_agent_endpoint(payload: CareerAiAgentRequest) -> Dict[str, A
         jobs=payload.jobs[:20],
         history=payload.history[-10:],
         boards=payload.boards[:12],
+        portal_mode=payload.portal_mode,
         gemini_api_key=payload.gemini_api_key,
         groq_api_key=payload.groq_api_key,
         preferred_provider=payload.preferred_provider,
@@ -1738,7 +1740,10 @@ class CloudChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=8000)
     thinking_mode: str = Field(default="deep", pattern="^(fast|deep)$")
     skill_slug: str = Field(default="", max_length=80)
+    portal_mode: str = Field(default="", max_length=32)
     gemini_api_key: str = Field(default="", max_length=300)
+    groq_api_key: str = Field(default="", max_length=300)
+    preferred_provider: str = Field(default="auto", pattern="^(auto|gemini|groq)$")
 
 
 def _split_csv_list(raw: Any) -> List[str]:
@@ -2200,14 +2205,18 @@ def cloud_chat(
         f"CLOUD MEMORIES:\n{mem_lines or '- None'}\n\n"
         f"CLOUD KNOWLEDGE:\n{know_lines or '- None'}"
     )
-    llm_res, provider = _query_neural_brain(
-        payload.message,
-        skill_slug=payload.skill_slug,
-        thinking_mode=payload.thinking_mode,
-        extra_context=extra,
-        include_local_context=False,
-        gemini_api_key=payload.gemini_api_key,
-    )
+    portal_kit_out = None
+    if payload.portal_mode.strip():
+        llm_res, provider = None, ""
+    else:
+        llm_res, provider = _query_neural_brain(
+            payload.message,
+            skill_slug=payload.skill_slug,
+            thinking_mode=payload.thinking_mode,
+            extra_context=extra,
+            include_local_context=False,
+            gemini_api_key=payload.gemini_api_key,
+        )
     if llm_res:
         thought, clean = _split_thinking_block(llm_res["reply"])
         assistant_text = clean
@@ -2223,15 +2232,21 @@ def cloud_chat(
                 "india_priority": ctx.get("india_priority", True),
                 "skills": ctx.get("skills", []),
                 "college": ctx.get("college", ""),
+                "work_authorization": ctx.get("work_authorization", ""),
+                "availability": ctx.get("availability", "Immediate"),
                 "resume_text": ctx.get("resume_text", ""),
             },
+            portal_mode=payload.portal_mode,
             gemini_api_key=payload.gemini_api_key,
+            groq_api_key=payload.groq_api_key,
+            preferred_provider=payload.preferred_provider,
         )
         assistant_text = agent_out["reply"]
         thought = "\n".join(
             f"[{t.get('agent')}] {t.get('summary')}" for t in (agent_out.get("tool_trace") or [])
         )
         provider_label = agent_out.get("provider") or "Live Tool-Use Career Agents"
+        portal_kit_out = (agent_out.get("actions") or {}).get("portal_kit")
 
     assistant_msg = data.insert_owned(
         "messages",
@@ -2240,7 +2255,11 @@ def cloud_chat(
             "conversation_id": payload.conversation_id,
             "role": "assistant",
             "content": assistant_text,
-            "metadata": {"provider": provider_label, "thinking_trace": thought},
+            "metadata": {
+                "provider": provider_label,
+                "thinking_trace": thought,
+                **({"portal_kit": portal_kit_out} if portal_kit_out else {}),
+            },
         },
     )
     return {

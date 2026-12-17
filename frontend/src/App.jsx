@@ -81,6 +81,7 @@ function userFromSupabaseSession(session) {
 export default function App() {
   const [user, setUser] = useState(null);
   const [authModal, setAuthModal] = useState(null);
+  const [initialPortalBot, setInitialPortalBot] = useState("");
   const [cloudAuthReady, setCloudAuthReady] = useState(isSupabaseConfigured);
   const [apiError, setApiError] = useState("");
   const [browserState, setBrowserState] = useState(() => loadBrowserState());
@@ -383,6 +384,7 @@ export default function App() {
     };
     setBrowserState(merged);
     syncFromBrowserState(merged);
+    setInitialPortalBot(overrides.initialPortalBot || "");
     setUser({
       id: "browser-guest",
       name: merged.profile.candidate_name || "Guest Builder",
@@ -427,6 +429,7 @@ export default function App() {
   const handleLogout = async () => {
     await signOutSupabase();
     setUser(null);
+    setInitialPortalBot("");
     setActiveConversationId(null);
     setAgentRuns([]);
     setActiveRunSnapshot(null);
@@ -487,7 +490,7 @@ export default function App() {
     setChatNotice("Updated session AI model configuration (stored strictly in browser memory).");
   };
 
-  const handleRunAiAgentWish = async (wishText) => {
+  const handleRunAiAgentWish = async (wishText, portalMode = "") => {
     const res = await apiFetch("/api/ai/agent", {
       method: "POST",
       body: JSON.stringify({
@@ -496,6 +499,7 @@ export default function App() {
         jobs: (jobData.jobs || []).slice(0, 15),
         history: (messages || []).slice(-8).map((m) => ({ role: m.role, content: m.content })),
         boards: (browserState.companyBoards || []).filter((b) => b.enabled),
+        portal_mode: portalMode || "",
         gemini_api_key: sessionGeminiKey,
         groq_api_key: sessionGroqKey,
         preferred_provider: aiProviderPref,
@@ -529,8 +533,9 @@ export default function App() {
     });
   };
 
-  const handleSend = async (override) => {
+  const handleSend = async (override, options = {}) => {
     const text = (override ?? input).trim();
+    const portalMode = options?.portalMode || "";
     if (!text || sending) return;
     setSending(true);
     setInput("");
@@ -552,6 +557,7 @@ export default function App() {
         let updatedInterview = browserState.interviewSession;
         let updatedDeck = browserState.pitchDeck;
         let traceEntries = [];
+        let portalKit = null;
 
         try {
           const localIntent = await executeWishCommand(text, {
@@ -571,6 +577,7 @@ export default function App() {
               jobs: mergedJobs.slice(0, 15),
               history: (messages || []).slice(-8).map((m) => ({ role: m.role, content: m.content })),
               boards: (updatedBoards || []).filter((b) => b.enabled),
+              portal_mode: portalMode || localIntent.actions?.portalMode || "",
               gemini_api_key: sessionGeminiKey,
               groq_api_key: sessionGroqKey,
               preferred_provider: aiProviderPref,
@@ -580,6 +587,7 @@ export default function App() {
           providerLabel = aiRes.provider || providerLabel;
           traceEntries = aiRes.tool_trace || localIntent.trace || [];
           traceText = traceEntries.map((t) => `[${t.agent}] ${t.summary || t.detail}`).join("\n");
+          portalKit = aiRes.actions?.portal_kit || null;
 
           if (Array.isArray(aiRes.actions?.add_jobs) && aiRes.actions.add_jobs.length > 0) {
             const incoming = normalizeAgentJobs(aiRes.actions.add_jobs);
@@ -605,6 +613,7 @@ export default function App() {
           agent_name: providerLabel,
           content: botReply,
           thinking_trace: traceText,
+          portal_kit: portalKit,
           created_at: new Date().toISOString(),
         };
         const nextState = {
@@ -632,7 +641,10 @@ export default function App() {
             message: text,
             thinking_mode: thinkingMode,
             skill_slug: selectedSkill,
+            portal_mode: portalMode,
             ...(sessionGeminiKey ? { gemini_api_key: sessionGeminiKey } : {}),
+            ...(sessionGroqKey ? { groq_api_key: sessionGroqKey } : {}),
+            preferred_provider: aiProviderPref,
           }),
         });
       } else {
@@ -1786,6 +1798,7 @@ export default function App() {
         <LandingPage
           onOpenAuth={(mode) => setAuthModal(mode)}
           onTryDemo={() => handleLaunchBrowserWorkspace()}
+          onTryDemoWithBot={(portal) => handleLaunchBrowserWorkspace({ initialPortalBot: portal })}
         />
         {authModal && (
           <AuthModal
@@ -1920,6 +1933,8 @@ export default function App() {
       portalSessions={browserState.portalSessions}
       onUpdateVault={handleUpdateVault}
       onTogglePortalSession={handleTogglePortalSession}
+      initialPortalBot={initialPortalBot}
+      onOpenUrlInBrowser={(url) => handleBrowseWeb(null, url)}
     />
   );
 }

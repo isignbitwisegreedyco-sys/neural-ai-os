@@ -1,38 +1,52 @@
 export const AGENT_FLEET = [
   {
     id: "commander",
-    name: "Wish Commander",
-    role: "Master Router & Workflow Orchestrator",
-    scope: "Breaks any single wish into multi-agent steps and manages site tabs, settings, and backups.",
+    name: "All-Actions Commander",
+    role: "One-Spot Orchestrator & Chat Hub",
+    scope: "Open the unified ⌘K All-Actions Spot or run multi-step workflows across Hopin, Workday, Naukri & LinkedIn.",
     color: "bg-[#111111] text-white",
+    actionType: "all_actions",
+    ctaLabel: "Open One-Spot Hub",
   },
   {
     id: "job_scout",
-    name: "Multi-Portal Job Scout",
+    name: "Hopin Express Scout",
     role: "24+ Company Boards & Public APIs",
-    scope: "Manages Greenhouse/Lever company boards (Groww, Meesho, CRED, Razorpay, Stripe, Figma, etc.) and runs live hunts via backend or instant post import.",
+    scope: "Scans live Greenhouse/Lever boards (Groww, Meesho, CRED, Razorpay, Stripe, Figma) and pairs drafts.",
     color: "bg-emerald-600 text-white",
+    actionType: "hunt",
+    portalMode: "hopin",
+    ctaLabel: "Run Live Hunt",
+  },
+  {
+    id: "portal_bots",
+    name: "Workday · Naukri · LinkedIn",
+    role: "Featured Portal Bot Switcher",
+    scope: "Switch between Workday ATS answers, Naukri India headline/DMs, LinkedIn referrals & Hopin Express.",
+    color: "bg-indigo-600 text-white",
+    panel: "portals",
+    portalMode: "workday",
+    ctaLabel: "Open Portal Bots",
   },
   {
     id: "radar_parser",
     name: "Radar & Post Parser",
     role: "LinkedIn / Naukri / X / Instagram Extractor",
-    scope: "Generates live X-Ray searches without scraping and parses pasted hiring posts into ready-to-apply cards.",
+    scope: "Runs X-Ray searches without scraping and parses pasted hiring posts into ready-to-apply cards.",
     color: "bg-blue-600 text-white",
-  },
-  {
-    id: "apply_agent",
-    name: "Auto-Apply & Outreach",
-    role: "Resume-Grounded Email & ATS Prep",
-    scope: "Builds tailored application emails, 1-click mailto / Ready-to-Send drafts, and ATS quick-fill blocks (Level-3 confirm).",
-    color: "bg-amber-600 text-white",
+    panel: "radar",
+    ctaLabel: "Open Radar & Parser",
   },
   {
     id: "referral_agent",
-    name: "Warm Referral Agent",
+    name: "LinkedIn Warm Referrer",
     role: "Insider Outreach & Alumni Finder",
-    scope: "Crafts 3-line referral notes and generates LinkedIn insider/alumni search queries per company.",
+    scope: "Crafts <300c LinkedIn connection notes, referral DMs, and alumni/employee lookup links per company.",
     color: "bg-violet-600 text-white",
+    panel: "portals",
+    portalMode: "linkedin",
+    botPrompt: "Find warm referrers & write my LinkedIn connection note and referral DM",
+    ctaLabel: "Launch Referral Bot",
   },
   {
     id: "interview_partner",
@@ -40,20 +54,26 @@ export const AGENT_FLEET = [
     role: "Interactive Mock Interview Coach",
     scope: "Runs tailored Technical, Behavioral (STAR), and Hiring Manager mock interviews with live answer scoring.",
     color: "bg-rose-600 text-white",
+    panel: "interview",
+    ctaLabel: "Start Mock Interview",
   },
   {
     id: "deck_site_manager",
-    name: "Pitch Deck & Site Manager",
-    role: "5-Slide Candidate Deck & Website Ops",
-    scope: "Generates full-screen candidate pitch slides and manages company boards, profile rules, and workspace exports.",
+    name: "Pitch Deck & AI Browser",
+    role: "5-Slide Candidate Deck & Page Copilot",
+    scope: "Generates full-screen candidate pitch decks and opens Comet Page Copilot to inspect live career pages.",
     color: "bg-cyan-700 text-white",
+    panel: "deck",
+    ctaLabel: "Build Pitch Deck",
   },
   {
     id: "portal_auth_agent",
-    name: "Portal Sign-In & Auto-Fill",
-    role: "One-Click Portal & Form Filler",
-    scope: "Tracks signed-in portals (zero passwords stored) and generates a 1-click bookmarklet + ATS vault to fill job forms after you confirm sign-in.",
-    color: "bg-indigo-600 text-white",
+    name: "Workday & ATS Auto-Fill",
+    role: "1-Click Bookmarklet & Vault",
+    scope: "Tracks signed-in portals (zero passwords stored) and generates a Workday data-automation-id Bookmarklet.",
+    color: "bg-amber-600 text-white",
+    panel: "autofill",
+    ctaLabel: "Open Auto-Fill Vault",
   },
 ];
 
@@ -475,12 +495,35 @@ export async function executeWishCommand(wishText, context) {
     };
   }
 
-  // 6. Radar & Post Parser
-  if (lower.includes("radar") || lower.includes("paste") || lower.includes("linkedin") || lower.includes("naukri") || lower.includes("instagram")) {
+  // 6. Featured Portal Bots (Workday, Naukri, LinkedIn, Hopin) vs Radar
+  if (lower.includes("radar") || lower.includes("paste") || lower.includes("instagram")) {
     actions.focusPanel = "radar";
     trace.push({ agent: "radar_parser", status: "done", detail: "Opened Multi-Portal Radar & Instant Post Parser." });
     return {
       summary: "Opened Radar & Post Parser. Use any 1-click X-Ray search (LinkedIn, Naukri, X, Instagram, Wellfound, Internshala) and paste any hiring post to generate a Ready-to-Send application + referral.",
+      trace,
+      actions,
+    };
+  }
+
+  if (lower.includes("workday") || lower.includes("naukri") || lower.includes("linkedin") || lower.includes("hopin")) {
+    const portalMode = lower.includes("workday")
+      ? "workday"
+      : lower.includes("naukri")
+      ? "naukri"
+      : lower.includes("linkedin")
+      ? "linkedin"
+      : "hopin";
+    actions.focusPanel = "portals";
+    actions.portalMode = portalMode;
+    actions.delegateToAi = true;
+    trace.push({
+      agent: "portal_bots",
+      status: "done",
+      detail: `Activated ${portalMode.toUpperCase()} AI Bot & deep portal workbench.`,
+    });
+    return {
+      summary: `Running ${portalMode.toUpperCase()} AI Bot — preparing tailored copy, search links, and outreach pack...`,
       trace,
       actions,
     };

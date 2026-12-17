@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import PortalAutofillPanel from "./PortalAutofillPanel";
+import PortalBotsHub from "./PortalBotsHub";
 import {
   Bot,
   Briefcase,
@@ -7,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardPaste,
+  Command,
   Copy,
   Download,
   ExternalLink,
@@ -76,6 +78,11 @@ export default function CommandCenterTab({
   onOpenMailto,
   onNavigateTab,
   onTriggerJobHunt,
+  onOpenAllActions,
+  onOpenBotDock,
+  activePortalBot = "hopin",
+  onChangePortalBot,
+  onOpenUrlInBrowser,
 }) {
   const [wish, setWish] = useState("");
   const [runningWish, setRunningWish] = useState(false);
@@ -155,13 +162,15 @@ export default function CommandCenterTab({
         setSlideIdx(0);
       }
       if (res.actions?.exportBackup) onExportBackup?.();
+      if (res.actions?.openAllActions) onOpenAllActions?.();
+      if (res.actions?.portalMode) onChangePortalBot?.(res.actions.portalMode);
       if (res.actions?.focusPanel) setPanel(res.actions.focusPanel);
       if (res.actions?.navigateTab) onNavigateTab?.(res.actions.navigateTab);
       if (res.actions?.triggerJobHunt) {
         await onTriggerJobHunt?.();
       } else if (res.actions?.delegateToAi && onRunAiAgentWish) {
         try {
-          const aiRes = await onRunAiAgentWish(cmd);
+          const aiRes = await onRunAiAgentWish(cmd, res.actions?.portalMode || "");
           if (aiRes) {
             setLastResult({
               summary: aiRes.reply || res.summary,
@@ -211,6 +220,28 @@ export default function CommandCenterTab({
   };
 
   const enabledBoardsCount = companyBoards.filter((b) => b.enabled).length;
+
+  const handleLaunchFleetAgent = async (agent) => {
+    if (agent.actionType === "all_actions") {
+      onOpenAllActions?.();
+      return;
+    }
+    if (agent.actionType === "hunt") {
+      setPanel("portals");
+      onChangePortalBot?.("hopin");
+      await onTriggerJobHunt?.();
+      return;
+    }
+    if (agent.portalMode) {
+      onChangePortalBot?.(agent.portalMode);
+    }
+    if (agent.panel) {
+      setPanel(agent.panel);
+    }
+    if (agent.botPrompt && onOpenBotDock) {
+      onOpenBotDock(agent.portalMode || "", agent.botPrompt);
+    }
+  };
 
   return (
     <div className="space-y-6 fade-up">
@@ -292,7 +323,32 @@ export default function CommandCenterTab({
               One command to run all 8 career &amp; website agents.
             </h1>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="relative z-10 flex flex-wrap items-center gap-2">
+            {onOpenAllActions && (
+              <button
+                type="button"
+                onClick={onOpenAllActions}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-emerald-500 hover:bg-emerald-400 text-[#0F172A] text-xs font-extrabold transition"
+              >
+                <Command className="h-3.5 w-3.5" /> All Actions · ⌘K
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setPanel("portals")}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/15 hover:bg-white/25 text-xs font-semibold transition"
+            >
+              <Bot className="h-3.5 w-3.5 text-emerald-300" /> Hopin · Workday · Naukri · LinkedIn
+            </button>
+            {onOpenBotDock && (
+              <button
+                type="button"
+                onClick={() => onOpenBotDock("")}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold transition"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-cyan-300" /> Chatbot Dock
+              </button>
+            )}
             <button
               type="button"
               onClick={onExportBackup}
@@ -379,7 +435,12 @@ export default function CommandCenterTab({
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {AGENT_FLEET.map((agent) => (
-            <div key={agent.id} className="surface-card rounded-2xl p-4 space-y-2 flex flex-col justify-between">
+            <button
+              key={agent.id}
+              type="button"
+              onClick={() => handleLaunchFleetAgent(agent)}
+              className="surface-card rounded-2xl p-4 space-y-2 flex flex-col justify-between text-left hover:border-indigo-300 hover:shadow-md transition group cursor-pointer"
+            >
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${agent.color}`}>
@@ -390,7 +451,10 @@ export default function CommandCenterTab({
                 <div className="text-xs font-bold text-stone-800">{agent.role}</div>
                 <p className="text-[11px] text-stone-500 leading-relaxed">{agent.scope}</p>
               </div>
-            </div>
+              <div className="pt-1 text-[11px] font-bold text-indigo-700 group-hover:text-emerald-700 transition">
+                {agent.ctaLabel || "Launch Agent"} →
+              </div>
+            </button>
           ))}
         </div>
       </section>
@@ -398,6 +462,7 @@ export default function CommandCenterTab({
       {/* Sub-Panel Switcher */}
       <div className="flex flex-wrap items-center gap-2 border-b border-stone-200 pb-3">
         {[
+          { id: "portals", label: "Hopin · Workday · Naukri · LinkedIn", icon: Bot },
           { id: "radar", label: "Radar & Paste-Post Parser", icon: Radar },
           { id: "sources", label: `Multi-Portal Boards (${enabledBoardsCount}/${companyBoards.length})`, icon: Briefcase },
           { id: "interview", label: "AI Interview Partner", icon: Mic },
@@ -424,6 +489,20 @@ export default function CommandCenterTab({
         })}
       </div>
 
+      {/* FEATURED PORTAL BOTS HUB (HOPIN · WORKDAY · NAUKRI · LINKEDIN) */}
+      {panel === "portals" && (
+        <PortalBotsHub
+          profile={profile}
+          applicationVault={applicationVault}
+          activePortal={activePortalBot}
+          onChangePortal={onChangePortalBot}
+          onTriggerJobHunt={onTriggerJobHunt}
+          onOpenAutofillVault={() => setPanel("autofill")}
+          onAskPortalBot={(promptText, portalId) => onOpenBotDock?.(portalId, promptText)}
+          onOpenUrlInBrowser={onOpenUrlInBrowser}
+        />
+      )}
+
       {/* PANEL 0: PORTAL SIGN-IN & ONE-CLICK AUTO-FILL AGENT */}
       {panel === "autofill" && (
         <PortalAutofillPanel
@@ -437,6 +516,7 @@ export default function CommandCenterTab({
           onTogglePortalSession={onTogglePortalSession}
           onUpdateProfileFields={onUpdateProfileFields}
           onOpenRadarQuery={onOpenRadarQuery}
+          onOpenPortalBots={() => setPanel("portals")}
         />
       )}
 

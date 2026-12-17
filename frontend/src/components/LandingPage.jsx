@@ -1,15 +1,20 @@
 import React, { useState } from "react";
 import BrandLogo from "./BrandLogo";
+import FloatingBotDock from "./FloatingBotDock";
+import { buildPortalBotKit } from "../lib/portalAutofill";
 import {
   ArrowRight,
+  Bot,
   Briefcase,
   Check,
   CheckCircle2,
   ChevronDown,
   Clock,
   FileCheck2,
+  Globe,
   KeyRound,
   Layers,
+  Linkedin,
   Mic,
   Presentation,
   Radar,
@@ -20,6 +25,45 @@ import {
   X,
   Zap,
 } from "lucide-react";
+
+const FEATURED_LANDING_BOTS = [
+  {
+    id: "hopin",
+    name: "Hopin Express Bot",
+    badge: "ATS + Referrals",
+    desc: "Scans live company ATS boards (Groww, Razorpay, Stripe, Figma) and writes paired Apply + Insider notes.",
+    samplePrompt: "Find fresh Backend roles at Razorpay or Stripe and draft outreach",
+    icon: Sparkles,
+    accent: "from-emerald-600 to-teal-700",
+  },
+  {
+    id: "workday",
+    name: "Workday ATS Bot",
+    badge: "Enterprise Forms",
+    desc: "Fills Workday data-automation-id inputs in 1 click and drafts grounded screening & work-auth answers.",
+    samplePrompt: "Generate Workday screening answers and myworkdayjobs search links",
+    icon: Briefcase,
+    accent: "from-indigo-600 to-slate-800",
+  },
+  {
+    id: "naukri",
+    name: "Naukri India Bot",
+    badge: "India #1 Portal",
+    desc: "Builds a 250-char ATS Headline, Key Skills list, India tech-hub search links & Recruiter outreach DMs.",
+    samplePrompt: "Optimize my Naukri headline, key skills & Bengaluru recruiter DM",
+    icon: Globe,
+    accent: "from-amber-600 to-orange-700",
+  },
+  {
+    id: "linkedin",
+    name: "LinkedIn Referral Bot",
+    badge: "Insiders & <300c Note",
+    desc: "Finds alumni/engineers at target companies and drafts crisp <300-char connection notes + referral DMs.",
+    samplePrompt: "Write a <300-char LinkedIn connection note and referral DM for Stripe",
+    icon: Linkedin,
+    accent: "from-sky-600 to-blue-800",
+  },
+];
 
 const CORE_PILLARS = [
   {
@@ -130,12 +174,91 @@ const VAULT_PREVIEW_ROWS = [
   { label: "1-Click Bookmarklet", val: "Armed for Greenhouse / Workday ✓" },
 ];
 
-export default function LandingPage({ onOpenAuth, onTryDemo }) {
+export default function LandingPage({ onOpenAuth, onTryDemo, onTryDemoWithBot }) {
   const [openFaq, setOpenFaq] = useState(0);
   const [heroTab, setHeroTab] = useState("ats");
   const [demoPrepared, setDemoPrepared] = useState(false);
   const [activeWorkflow, setActiveWorkflow] = useState(0);
   const [tilt, setTilt] = useState({ rx: 0, ry: 0 });
+  const [botDockOpen, setBotDockOpen] = useState(false);
+  const [botMode, setBotMode] = useState("hopin");
+  const [botSending, setBotSending] = useState(false);
+  const [botMessages, setBotMessages] = useState([
+    {
+      id: "landing-welcome",
+      role: "assistant",
+      agent_name: "NeuralJobs AI Bots",
+      content:
+        "Pick a portal bot above (Hopin, Workday, Naukri, LinkedIn) or ask anything right here — or launch Free Workspace to sync your resume, ⌘K All Actions & Pipeline!",
+      created_at: new Date().toISOString(),
+    },
+  ]);
+
+  const handleLandingBotSend = async (text, pMode = "") => {
+    const clean = (text || "").trim();
+    if (!clean || botSending) return;
+    setBotMessages((prev) => [
+      ...prev,
+      { id: `lu-${Date.now()}`, role: "user", content: clean, created_at: new Date().toISOString() },
+    ]);
+    setBotSending(true);
+    try {
+      const apiBase = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
+      const res = await fetch(`${apiBase}/api/ai/agent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: clean,
+          portal_mode: pMode || "",
+          profile: {
+            candidate_name: "Candidate",
+            target_role: "Software Engineer",
+            target_location: "India & Remote",
+            skills_summary: "Python, React, FastAPI, PostgreSQL",
+          },
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setBotMessages((prev) => [
+          ...prev,
+          {
+            id: `la-${Date.now() + 1}`,
+            role: "assistant",
+            agent_name: data.provider || "Live Portal AI Bot",
+            content: data.reply || "Done!",
+            portal_kit: data.actions?.portal_kit || null,
+            created_at: new Date().toISOString(),
+          },
+        ]);
+        return;
+      }
+      throw new Error("Offline fallback");
+    } catch {
+      const kit = buildPortalBotKit(pMode || "hopin", { target_role: "Software Engineer", target_location: "India & Remote" });
+      setBotMessages((prev) => [
+        ...prev,
+        {
+          id: `la-${Date.now() + 1}`,
+          role: "assistant",
+          agent_name: `${kit.title} (Instant Mode)`,
+          content: kit.subtitle,
+          portal_kit: { search_links: kit.searchLinks },
+          created_at: new Date().toISOString(),
+        },
+      ]);
+    } finally {
+      setBotSending(false);
+    }
+  };
+
+  const launchLandingBotDemo = (portalId, promptText) => {
+    setBotMode(portalId);
+    setBotDockOpen(true);
+    if (promptText) {
+      handleLandingBotSend(promptText, portalId);
+    }
+  };
 
   const handlePassMove = (e) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -165,8 +288,8 @@ export default function LandingPage({ onOpenAuth, onTryDemo }) {
 
           <nav className="hidden md:flex items-center gap-7 text-sm text-slate-600 font-medium">
             <a href="#platform" className="hover:text-[#0F172A] transition">Platform</a>
+            <a href="#bots" className="hover:text-[#0F172A] transition">Portal AI Bots</a>
             <a href="#workflow" className="hover:text-[#0F172A] transition">How it works</a>
-            <a href="#compare" className="hover:text-[#0F172A] transition">Why Express</a>
             <a href="#faq" className="hover:text-[#0F172A] transition">FAQ</a>
           </nav>
 
@@ -498,6 +621,65 @@ export default function LandingPage({ onOpenAuth, onTryDemo }) {
         </div>
       </section>
 
+      {/* Featured Multi-Portal AI Bots (Hopin · Workday · Naukri · LinkedIn) */}
+      <section id="bots" className="max-w-6xl mx-auto px-5 pb-20 space-y-8">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div className="max-w-2xl space-y-2">
+            <p className="text-xs font-extrabold uppercase tracking-widest text-indigo-700 flex items-center gap-1.5">
+              <Bot className="h-3.5 w-3.5" /> Portal AI Bots · Accessible Everywhere
+            </p>
+            <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[#0F172A]">
+              Hopin, Workday, Naukri &amp; LinkedIn — all from one spot.
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => (onTryDemoWithBot ? onTryDemoWithBot("hopin") : onTryDemo())}
+            className="self-start inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-bold transition cursor-pointer"
+          >
+            Open All-Actions Hub <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {FEATURED_LANDING_BOTS.map((bot) => {
+            const Icon = bot.icon;
+            return (
+              <div key={bot.id} className="surface-card surface-card-hover rounded-3xl p-5 flex flex-col justify-between gap-4">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`h-9 w-9 rounded-2xl bg-gradient-to-br ${bot.accent} text-white flex items-center justify-center shadow-xs`}>
+                      <Icon className="h-4 w-4" />
+                    </span>
+                    <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                      {bot.badge}
+                    </span>
+                  </div>
+                  <h3 className="text-base font-extrabold text-[#0F172A]">{bot.name}</h3>
+                  <p className="text-xs text-slate-600 leading-relaxed">{bot.desc}</p>
+                </div>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => launchLandingBotDemo(bot.id, bot.samplePrompt)}
+                    className="flex-1 inline-flex items-center justify-center gap-1 px-3 py-2 rounded-full bg-[#0F172A] hover:bg-slate-800 text-white text-[11px] font-bold transition cursor-pointer"
+                  >
+                    <Bot className="h-3 w-3 text-emerald-300" /> Test Bot
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => (onTryDemoWithBot ? onTryDemoWithBot(bot.id) : onTryDemo())}
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-full bg-slate-100 hover:bg-slate-200 text-[#0F172A] text-[11px] font-semibold transition cursor-pointer"
+                  >
+                    Workspace →
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
       {/* Interactive 4-Step Pipeline Track */}
       <section id="workflow" className="border-y border-slate-200/80 bg-white py-20">
         <div className="max-w-6xl mx-auto px-5 space-y-10">
@@ -676,6 +858,18 @@ export default function LandingPage({ onOpenAuth, onTryDemo }) {
           </div>
         </div>
       </footer>
+
+      <FloatingBotDock
+        open={botDockOpen}
+        onToggleOpen={setBotDockOpen}
+        botMode={botMode}
+        onChangeBotMode={setBotMode}
+        messages={botMessages}
+        sending={botSending}
+        onSendMessage={handleLandingBotSend}
+        onOpenAllActions={() => (onTryDemoWithBot ? onTryDemoWithBot(botMode || "hopin") : onTryDemo())}
+        providerLabel="Live AI Portal Bots (Hopin · Workday · Naukri · LinkedIn)"
+      />
     </div>
   );
 }

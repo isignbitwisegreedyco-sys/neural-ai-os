@@ -283,12 +283,180 @@ def _extract_company_hint(text: str) -> str:
     return ""
 
 
+def build_portal_bot_kit(
+    portal_mode: str,
+    profile: Optional[Dict[str, Any]] = None,
+    company_hint: str = "",
+    jobs: Sequence[Dict[str, Any]] = (),
+) -> Optional[Dict[str, Any]]:
+    """Build grounded outreach, search deep-links, and autofill Q&A packs for Workday, Naukri, LinkedIn, or Hopin."""
+    mode = (portal_mode or "").strip().lower()
+    if mode not in {"workday", "naukri", "linkedin", "hopin"}:
+        return None
+    prof = dict(profile or {})
+    raw_skills = prof.get("skills") or [
+        s.strip() for s in str(prof.get("skills_summary") or "").split(",") if s.strip()
+    ]
+    evidence = parse_resume_evidence(
+        str(prof.get("resume_text") or ""),
+        skills=list(raw_skills),
+        college_hint=str(prof.get("college") or ""),
+    )
+    skills = list(evidence.get("skills") or raw_skills)
+    highlights = list(evidence.get("highlights") or [])
+    name = str(prof.get("candidate_name") or "Candidate").strip() or "Candidate"
+    role = str(prof.get("target_role") or "Software Engineer").strip() or "Software Engineer"
+    loc = str(prof.get("target_location") or "India & Remote").strip() or "India & Remote"
+    college = str(evidence.get("college") or prof.get("college") or "").strip()
+    availability = str(prof.get("availability") or "Immediate").strip() or "Immediate"
+    work_auth = str(prof.get("work_authorization") or "Open to India, remote, or visa-sponsored roles").strip()
+    comp = company_hint or (str(jobs[0].get("company") or "") if jobs else "") or "Target Company"
+    top_skills = ", ".join(skills[:5]) or role
+
+    def _g(q: str) -> str:
+        return "https://www.google.com/search?q=" + urllib.parse.quote(q)
+
+    if mode == "workday":
+        why_line = (
+            f"I bring hands-on experience across {top_skills}"
+            + (f" — notably {highlights[0][:140]}" if highlights else "")
+            + f" and can contribute immediately ({availability}) on {comp}'s {role} team."
+        )
+        screening_qa = [
+            {"q": "Work Authorization & Availability", "a": f"{work_auth} · Availability: {availability} · Preferred location: {loc}"},
+            {"q": f"Why {comp} / Role Fit ({role})?", "a": why_line},
+            {"q": "Core Technical Skills Summary", "a": f"{', '.join(skills[:10]) or 'Upload resume to populate exact skills'}{f' · Education: {college}' if college else ''}"},
+        ]
+        return {
+            "portal": "workday",
+            "title": "Workday ATS Auto-Fill Bot",
+            "company": comp,
+            "screening_qa": screening_qa,
+            "search_links": [
+                {"label": f"Workday Portals ({comp if company_hint else role})", "url": _g(f'site:myworkdayjobs.com "{comp if company_hint else role}" "{loc}"')},
+                {"label": "India Workday Engineering Jobs", "url": _g(f'site:myworkdayjobs.com "{role}" (Bengaluru OR Hyderabad OR Pune OR India)')},
+            ],
+            "summary": (
+                f"Workday ATS Kit ({comp} · {role}):\n"
+                + "\n".join(f"• {item['q']}: {item['a']}" for item in screening_qa)
+                + "\n• Tip: Open your Workday portal tab and click the 1-Click Workday Bookmarklet (supports data-automation-id fields)."
+            ),
+        }
+
+    if mode == "naukri":
+        headline = f"{role} | {', '.join(skills[:6]) or 'Open to Opportunities'} | {availability}{f' | {college}' if college else ''}"[:250]
+        key_skills = ", ".join(skills[:14]) or "Add skills or upload resume to populate Naukri Key Skills"
+        city = loc.split(",")[0].strip() or "Bengaluru"
+        role_slug = re.sub(r"[^a-z0-9]+", "-", role.lower()).strip("-") or "software-engineer"
+        city_slug = re.sub(r"[^a-z0-9]+", "-", city.lower()).strip("-") or "india"
+        recruiter_dm = (
+            f"Hi {comp} Hiring Team — reaching out regarding your {role} opening ({city}). "
+            f"My core stack includes {top_skills}"
+            + (f" and {highlights[0][:120]}" if highlights else "")
+            + f". Availability: {availability}. Happy to share my resume right away.\n— {name}"
+        )
+        search_links = [
+            {"label": f"Naukri {role} ({city})", "url": f"https://www.naukri.com/{role_slug}-jobs-in-{city_slug}"},
+            {"label": "Naukri India Hubs X-Ray", "url": _g(f'site:naukri.com "{role}" (Bengaluru OR Hyderabad OR Pune OR Gurugram OR Remote)')},
+            {"label": f"Naukri {comp} Openings", "url": _g(f'site:naukri.com "{comp}" "{role}"')},
+        ]
+        return {
+            "portal": "naukri",
+            "title": "Naukri India Profile & Recruiter Bot",
+            "company": comp,
+            "headline": headline,
+            "key_skills": key_skills,
+            "recruiter_dm": recruiter_dm,
+            "search_links": search_links,
+            "summary": (
+                f"Naukri India Pack ({role} · {city}):\n"
+                f"• ATS Headline ({len(headline)}/250c): {headline}\n"
+                f"• Key Skills: {key_skills}\n\nRecruiter Message:\n{recruiter_dm}"
+            ),
+        }
+
+    if mode == "linkedin":
+        hook = f" ({highlights[0][:65]})" if highlights else ""
+        raw_note = (
+            f"Hi! Connecting regarding {role} at {comp}. "
+            f"I work with {top_skills}{hook} and would appreciate a quick referral or advice if my profile aligns. Thanks, {name}!"
+        )
+        connection_note = raw_note if len(raw_note) <= 300 else raw_note[:297].rstrip() + "..."
+        ref_draft = build_tailored_referral_message(
+            {"title": role, "company": comp, "matched_skills": skills[:4]},
+            {"company": comp, "name": f"{comp} Team / Alumni"},
+            prof,
+            evidence,
+        )
+        people_kw = " ".join(p for p in (comp, role, college) if p).strip()
+        jobs_kw = f"{role} {comp}".strip() if company_hint else role
+        search_links = [
+            {"label": f"LinkedIn {comp} Alumni & Engineers", "url": f"https://www.linkedin.com/search/results/people/?keywords={urllib.parse.quote(people_kw)}"},
+            {"label": "LinkedIn Hiring & Referral Posts", "url": _g(f'site:linkedin.com/posts ("we are hiring" OR "happy to refer") "{role}" "{loc}"')},
+            {"label": f"LinkedIn {comp if company_hint else role} Jobs", "url": f"https://www.linkedin.com/jobs/search/?keywords={urllib.parse.quote(jobs_kw)}&location={urllib.parse.quote(loc)}"},
+        ]
+        return {
+            "portal": "linkedin",
+            "title": "LinkedIn Referral & Networking Bot",
+            "company": comp,
+            "connection_note": connection_note,
+            "referral_dm": ref_draft["body"],
+            "search_links": search_links,
+            "summary": (
+                f"LinkedIn Networking Kit ({comp} · {role}):\n"
+                f"• Connection Note ({len(connection_note)}/300c):\n{connection_note}\n\n"
+                f"Follow-Up Referral DM:\n{ref_draft['body']}"
+            ),
+        }
+
+    # Hopin Express mode
+    cand_ctx = {
+        "candidate_name": name,
+        "candidate_email": str(prof.get("candidate_email") or ""),
+        "target_role": role,
+        "target_location": loc,
+        "india_priority": prof.get("india_priority", True),
+        "work_authorization": work_auth,
+        "availability": availability,
+        "skills": skills,
+    }
+    app_email = build_tailored_application_email(
+        {"title": role, "company": comp, "location": loc, "matched_skills": skills[:5]},
+        cand_ctx,
+        evidence,
+    )
+    ref_draft = build_tailored_referral_message(
+        {"title": role, "company": comp, "matched_skills": skills[:4]},
+        {"company": comp, "name": f"{comp} Insider"},
+        cand_ctx,
+        evidence,
+    )
+    return {
+        "portal": "hopin",
+        "title": "Hopin Express Apply & Referral Bot",
+        "company": comp,
+        "apply_subject": app_email["subject"],
+        "apply_body": app_email["body"],
+        "referral_dm": ref_draft["body"],
+        "search_links": [
+            {"label": f"Direct ATS X-Ray ({comp if company_hint else role})", "url": _g(f'(site:boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.ashbyhq.com) "{comp if company_hint else role}" "{loc}"')},
+            {"label": "India Startups & Fintech ATS", "url": _g(f'(site:boards.greenhouse.io OR site:jobs.lever.co) (Razorpay OR Groww OR CRED OR Meesho OR Swiggy) "{role}"')},
+        ],
+        "summary": (
+            f"Hopin Express Apply Pack ({comp} · {role}):\n"
+            f"• Apply Email Subject: {app_email['subject']}\n\n{app_email['body']}\n\n"
+            f"• Paired Insider Note:\n{ref_draft['body']}"
+        ),
+    }
+
+
 def run_career_ai_agent(
     message: str,
     profile: Optional[Dict[str, Any]] = None,
     jobs: Sequence[Dict[str, Any]] = (),
     history: Sequence[Dict[str, str]] = (),
     boards: Sequence[Dict[str, Any]] = (),
+    portal_mode: str = "",
     gemini_api_key: str = "",
     groq_api_key: str = "",
     preferred_provider: str = "auto",
@@ -545,6 +713,29 @@ def run_career_ai_agent(
         if results:
             res_lines = "\n".join(f"- {r.get('title')}: {r.get('snippet')} ({r.get('url')})" for r in results[:5])
             tool_findings.append(f"Live Web Search Context:\n{res_lines}")
+
+    resolved_portal_mode = (portal_mode or "").strip().lower()
+    if not resolved_portal_mode and not is_page_copilot:
+        if "workday" in lower:
+            resolved_portal_mode = "workday"
+        elif "naukri" in lower:
+            resolved_portal_mode = "naukri"
+        elif "linkedin" in lower:
+            resolved_portal_mode = "linkedin"
+        elif "hopin" in lower:
+            resolved_portal_mode = "hopin"
+
+    if not is_page_copilot and resolved_portal_mode in {"workday", "naukri", "linkedin", "hopin"}:
+        kit = build_portal_bot_kit(resolved_portal_mode, prof, company_hint=company_hint, jobs=jobs)
+        if kit:
+            actions["portal_kit"] = kit
+            tool_trace.append({
+                "agent": kit["title"],
+                "tool": f"{resolved_portal_mode}_kit",
+                "status": "done",
+                "summary": f"Generated {resolved_portal_mode.title()} outreach, links & autofill kit for {kit['company']}.",
+            })
+            tool_findings.append(kit["summary"])
 
     if not tool_trace:
         tool_trace.append({

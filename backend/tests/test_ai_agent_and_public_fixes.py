@@ -308,6 +308,72 @@ class AiAgentAndPublicFixesTests(unittest.TestCase):
             called_req = mock_open.call_args[0][0]
             self.assertIn("boards-api.greenhouse.io/v1/boards/stripe/jobs/7292520", called_req.full_url)
 
+    def test_portal_mode_bots_generate_workday_naukri_and_linkedin_kits(self):
+        with patch.dict(os.environ, {"SUPABASE_URL": "https://demo.supabase.co", "SUPABASE_ANON_KEY": "anon"}, clear=False):
+            import main
+
+            prof = {
+                "candidate_name": "Ankush Sharma",
+                "target_role": "Backend Engineer",
+                "target_location": "Bengaluru, India",
+                "college": "IIT Kanpur",
+                "availability": "Immediate",
+                "work_authorization": "India citizen, open to remote/visa",
+                "skills_summary": "Python, FastAPI, PostgreSQL, Docker",
+                "resume_text": "Built distributed FastAPI services backed by PostgreSQL and Docker.",
+            }
+
+            st_wd, bd_wd, _ = _asgi_request(
+                main.app,
+                "POST",
+                "/api/ai/agent",
+                json_body={"message": "Help me fill Workday form at Cisco", "portal_mode": "workday", "profile": prof},
+            )
+            self.assertEqual(st_wd, 200, bd_wd)
+            self.assertTrue(any(t["tool"] == "workday_kit" for t in bd_wd["tool_trace"]))
+            self.assertEqual(bd_wd["actions"]["portal_kit"]["portal"], "workday")
+            self.assertTrue(len(bd_wd["actions"]["portal_kit"]["screening_qa"]) >= 2)
+            self.assertIn("myworkdayjobs.com", json.dumps(bd_wd["actions"]["portal_kit"]["search_links"]))
+
+            st_nk, bd_nk, _ = _asgi_request(
+                main.app,
+                "POST",
+                "/api/ai/agent",
+                json_body={"message": "Optimize Naukri profile and message recruiter", "portal_mode": "naukri", "profile": prof},
+            )
+            self.assertEqual(st_nk, 200, bd_nk)
+            self.assertTrue(any(t["tool"] == "naukri_kit" for t in bd_nk["tool_trace"]))
+            nk_kit = bd_nk["actions"]["portal_kit"]
+            self.assertEqual(nk_kit["portal"], "naukri")
+            self.assertIn("Python", nk_kit["headline"])
+            self.assertIn("Recruiter", json.dumps(nk_kit) if "recruiter_dm" in nk_kit else "")
+            self.assertTrue(len(nk_kit["search_links"]) >= 2)
+
+            with patch("agents.career_ai_agent.find_company_referrers", return_value=[]):
+                st_li, bd_li, _ = _asgi_request(
+                    main.app,
+                    "POST",
+                    "/api/ai/agent",
+                    json_body={"message": "Draft LinkedIn connection note for Stripe", "portal_mode": "linkedin", "profile": prof},
+                )
+            self.assertEqual(st_li, 200, bd_li)
+            self.assertTrue(any(t["tool"] == "linkedin_kit" for t in bd_li["tool_trace"]))
+            li_kit = bd_li["actions"]["portal_kit"]
+            self.assertEqual(li_kit["portal"], "linkedin")
+            self.assertLessEqual(len(li_kit["connection_note"]), 300)
+            self.assertIn("Stripe", li_kit["connection_note"])
+            self.assertIn("linkedin.com", json.dumps(li_kit["search_links"]))
+
+            # Empty profile fails gracefully with honest grounded copy
+            st_empty, bd_empty, _ = _asgi_request(
+                main.app,
+                "POST",
+                "/api/ai/agent",
+                json_body={"message": "Build Naukri kit", "portal_mode": "naukri", "profile": {}},
+            )
+            self.assertEqual(st_empty, 200, bd_empty)
+            self.assertEqual(bd_empty["actions"]["portal_kit"]["portal"], "naukri")
+
 
 if __name__ == "__main__":
     unittest.main()

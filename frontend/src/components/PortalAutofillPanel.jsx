@@ -32,6 +32,7 @@ export default function PortalAutofillPanel({
   onTogglePortalSession,
   onUpdateProfileFields,
   onOpenRadarQuery,
+  onOpenPortalBots,
 }) {
   const [copiedKey, setCopiedKey] = useState("");
   const [uploadingResume, setUploadingResume] = useState(false);
@@ -150,13 +151,22 @@ export default function PortalAutofillPanel({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {onOpenPortalBots && (
+              <button
+                type="button"
+                onClick={onOpenPortalBots}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-bold transition"
+              >
+                <Sparkles className="h-3.5 w-3.5" /> Portal AI Bots
+              </button>
+            )}
             <button
               type="button"
               onClick={() => copyVal("bookmarklet", bookmarkletHref)}
               className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-[#111111] hover:bg-stone-800 text-white text-xs font-semibold transition"
             >
               <BookmarkPlus className="h-3.5 w-3.5" />
-              {copiedKey === "bookmarklet" ? "Copied Bookmarklet!" : "Copy 1-Click Bookmarklet"}
+              {copiedKey === "bookmarklet" ? "Copied Workday+ATS Bookmarklet!" : "Copy 1-Click Bookmarklet"}
             </button>
             <button
               type="button"

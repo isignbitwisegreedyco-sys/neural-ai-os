@@ -2,6 +2,9 @@ import React, { useEffect, useRef, useState } from "react";
 import BrandLogo from "./BrandLogo";
 import JobHunterWorkspace from "./JobHunterWorkspace";
 import CommandCenterTab from "./CommandCenterTab";
+import UnifiedActionHubModal from "./UnifiedActionHubModal";
+import FloatingBotDock from "./FloatingBotDock";
+import { buildAutofillBookmarklet } from "../lib/portalAutofill";
 import { generateInterviewSession, generatePitchDeck } from "../lib/wishCommander";
 import {
   AlertCircle,
@@ -15,6 +18,7 @@ import {
   ChevronDown,
   ChevronRight,
   Code2,
+  Command,
   Copy,
   Cpu,
   ExternalLink,
@@ -185,9 +189,15 @@ export default function WorkspaceApp({
   portalSessions = {},
   onUpdateVault,
   onTogglePortalSession,
+  initialPortalBot = "",
+  onOpenUrlInBrowser,
 }) {
   const [tab, setTab] = useState("command");
-  const [commandPanel, setCommandPanel] = useState("radar");
+  const [commandPanel, setCommandPanel] = useState(initialPortalBot ? "portals" : "portals");
+  const [allActionsOpen, setAllActionsOpen] = useState(false);
+  const [botDockOpen, setBotDockOpen] = useState(Boolean(initialPortalBot));
+  const [activePortalBot, setActivePortalBot] = useState(initialPortalBot || "hopin");
+  const [dockBotMode, setDockBotMode] = useState(initialPortalBot || "");
   const [showKeyBox, setShowKeyBox] = useState(false);
   const [geminiKeyInput, setGeminiKeyInput] = useState("");
   const [groqKeyInput, setGroqKeyInput] = useState("");
@@ -226,6 +236,121 @@ export default function WorkspaceApp({
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" });
   }, []);
+
+  useEffect(() => {
+    if (initialPortalBot) {
+      setTab("command");
+      setCommandPanel("portals");
+      setActivePortalBot(initialPortalBot);
+      setDockBotMode(initialPortalBot);
+      setBotDockOpen(true);
+    }
+  }, [initialPortalBot]);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setAllActionsOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const openFloatingBot = (portalMode = "", autoPrompt = "") => {
+    setDockBotMode(portalMode);
+    if (portalMode && ["hopin", "workday", "naukri", "linkedin"].includes(portalMode)) {
+      setActivePortalBot(portalMode);
+    }
+    setBotDockOpen(true);
+    if (autoPrompt) {
+      handleSend(autoPrompt, { portalMode: portalMode === "tailor" ? "" : portalMode });
+    }
+  };
+
+  const handleSelectUnifiedAction = async (actionId, customText = "") => {
+    switch (actionId) {
+      case "hunt-live":
+        setTab("jobs");
+        await onRunGlobalJobHunter?.();
+        break;
+      case "portal-bots-hopin":
+        setTab("command");
+        setCommandPanel("portals");
+        setActivePortalBot("hopin");
+        break;
+      case "bot-workday":
+        setTab("command");
+        setCommandPanel("portals");
+        setActivePortalBot("workday");
+        openFloatingBot("workday");
+        break;
+      case "bot-naukri":
+        setTab("command");
+        setCommandPanel("portals");
+        setActivePortalBot("naukri");
+        openFloatingBot("naukri");
+        break;
+      case "bot-linkedin":
+        setTab("command");
+        setCommandPanel("portals");
+        setActivePortalBot("linkedin");
+        openFloatingBot("linkedin");
+        break;
+      case "copy-bookmarklet": {
+        const href = buildAutofillBookmarklet(applicationVault, profileForm);
+        navigator.clipboard?.writeText(href);
+        setJobNotice?.("Copied 1-Click Workday + ATS Auto-Fill Bookmarklet to your clipboard.");
+        break;
+      }
+      case "open-bot-dock":
+        openFloatingBot("");
+        break;
+      case "open-ai-agents":
+        setTab("chat");
+        break;
+      case "open-key-drawer":
+        setTab("chat");
+        setShowKeyBox(true);
+        break;
+      case "open-radar":
+      case "paste-post":
+        setTab("command");
+        setCommandPanel("radar");
+        break;
+      case "open-pipeline":
+        setTab("jobs");
+        break;
+      case "open-autofill":
+        setTab("command");
+        setCommandPanel("autofill");
+        break;
+      case "open-browser":
+        setTab("browser");
+        break;
+      case "open-boards":
+        setTab("command");
+        setCommandPanel("sources");
+        break;
+      case "start-interview":
+        handleStartJobInterview({});
+        break;
+      case "build-deck":
+        handleStartJobDeck({});
+        break;
+      case "export-backup":
+        onExportBackup?.();
+        break;
+      case "run-custom-bot":
+        if (customText) {
+          openFloatingBot(dockBotMode, customText);
+        }
+        break;
+      default:
+        break;
+    }
+  };
 
   useEffect(() => {
     if ((isBrowserUser || isCloudUser) && !["command", "chat", "jobs", "browser"].includes(tab)) {
@@ -332,7 +457,30 @@ export default function WorkspaceApp({
             })}
           </nav>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => setAllActionsOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-gradient-to-r from-[#0F172A] to-[#1E1B4B] hover:opacity-95 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+              title="Open One-Spot All Actions Hub (Cmd/Ctrl+K)"
+            >
+              <Command className="h-3.5 w-3.5 text-emerald-300" />
+              <span>All Actions</span>
+              <span className="hidden lg:inline text-[10px] font-mono text-slate-300 px-1.5 py-0.5 rounded bg-white/10">⌘K</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setBotDockOpen((v) => !v)}
+              className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-bold transition cursor-pointer ${
+                botDockOpen
+                  ? "bg-emerald-600 border-emerald-600 text-white"
+                  : "bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100"
+              }`}
+              title="Toggle Floating Multi-Portal AI Bots"
+            >
+              <Bot className="h-3.5 w-3.5" />
+              <span>AI Bots</span>
+            </button>
             <button
               onClick={onRefresh}
               title="Refresh"
@@ -434,6 +582,14 @@ export default function WorkspaceApp({
             onOpenMailto={openMailtoDraft}
             onNavigateTab={setTab}
             onTriggerJobHunt={onRunGlobalJobHunter}
+            onOpenAllActions={() => setAllActionsOpen(true)}
+            onOpenBotDock={openFloatingBot}
+            activePortalBot={activePortalBot}
+            onChangePortalBot={setActivePortalBot}
+            onOpenUrlInBrowser={(url) => {
+              setTab("browser");
+              onOpenUrlInBrowser?.(url);
+            }}
           />
         )}
 
@@ -1501,6 +1657,30 @@ export default function WorkspaceApp({
           />
         )}
       </main>
+
+      <UnifiedActionHubModal
+        open={allActionsOpen}
+        onClose={() => setAllActionsOpen(false)}
+        onSelectAction={handleSelectUnifiedAction}
+        profile={profileForm}
+      />
+
+      <FloatingBotDock
+        open={botDockOpen}
+        onToggleOpen={setBotDockOpen}
+        botMode={dockBotMode}
+        onChangeBotMode={setDockBotMode}
+        messages={messages}
+        sending={sending}
+        onSendMessage={(text, pMode) => handleSend(text, { portalMode: pMode })}
+        onOpenAllActions={() => setAllActionsOpen(true)}
+        onOpenFullChat={() => setTab("chat")}
+        providerLabel={
+          hasGeminiKey || hasGroqKey
+            ? `${aiProviderPref === "groq" ? "Groq" : "Gemini"} + Live Bots`
+            : "Hopin · Workday · Naukri · LinkedIn"
+        }
+      />
     </div>
   );
 }
