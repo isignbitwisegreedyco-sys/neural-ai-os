@@ -1,12 +1,14 @@
 import React, { useState } from "react";
 import {
   ArrowRight,
+  Briefcase,
   Check,
   ChevronDown,
   Clock,
-  Globe,
-  Mail,
-  MessageCircle,
+  KeyRound,
+  Layers,
+  Mic,
+  Presentation,
   Radar,
   Send,
   ShieldCheck,
@@ -16,57 +18,84 @@ import {
   Zap,
 } from "lucide-react";
 
-const HOW_IT_WORKS = [
+const CORE_PILLARS = [
   {
     num: "01",
-    tag: "Hidden jobs",
-    title: "See roles before anyone else",
-    desc: "The best roles are posted on LinkedIn and X by hiring managers—never on crowded portals. We surface them globally within minutes so you're among the first 5 applicants.",
-    icon: Radar,
+    tag: "Orchestration",
+    title: "One-Wish Command Center",
+    desc: "Type one goal in plain English. The commander routes work across specialized agents—job discovery, outreach drafting, referral mapping, interview prep, and pitch decks—with a transparent action log.",
+    icon: Sparkles,
   },
   {
     num: "02",
-    tag: "Apply with me",
-    title: "Apply in one tap from your Gmail",
-    desc: "Tailors a concise, human email using your real resume and opens it ready to send from your own email—zero generic templates and zero blind sends.",
-    icon: Zap,
+    tag: "Discovery",
+    title: "Direct ATS & Hidden Job Radar",
+    desc: "Scan 24+ direct company Greenhouse & Lever boards, launch one-click X-Ray searches across LinkedIn, Naukri, and X, or paste any raw post to turn it into a scored, ready-to-apply opportunity.",
+    icon: Radar,
   },
   {
     num: "03",
-    tag: "Warm referrals",
-    title: "Get pulled to the top of the pile",
-    desc: "Finds employees actively posting #referral at your target companies and drafts a crisp 3-line referral ask you review and approve before sending.",
-    icon: UserPlus,
+    tag: "Execution",
+    title: "One-Click Portal Auto-Fill",
+    desc: "Keep your resume details, links, and answers in a zero-password vault stored privately in your browser. Use one-click copy chips or the portable bookmarklet to fill applications faster—never blind-submitting.",
+    icon: KeyRound,
   },
   {
     num: "04",
-    tag: "Smart auto-fill",
-    title: "Browse & auto-fill any career portal",
-    desc: "Paste any application URL to detect fields and auto-fill from your global profile with Level 2 Safe Preview and Level 3 explicit approval.",
-    icon: Globe,
+    tag: "Preparation",
+    title: "AI Interview & Pitch Studio",
+    desc: "Practice across 4 structured interview rounds with instant scoring, then present your value with an auto-built 5-slide candidate pitch deck in full-screen present mode.",
+    icon: Presentation,
+  },
+];
+
+const WORKFLOW_STEPS = [
+  {
+    step: "1",
+    title: "Open your workspace",
+    desc: "No account wall or setup fees. Everything runs immediately and saves privately in your browser.",
+    icon: Zap,
+  },
+  {
+    step: "2",
+    title: "Find & shortlist roles",
+    desc: "Discover direct company openings and hiring-manager posts before they fill up with thousands of applicants.",
+    icon: Briefcase,
+  },
+  {
+    step: "3",
+    title: "Review & send with control",
+    desc: "Send tailored application emails and warm referral notes directly from your own Gmail after you approve them.",
+    icon: UserPlus,
+  },
+  {
+    step: "4",
+    title: "Walk in prepared",
+    desc: "Run mock interviews with live scoring and share a crisp 5-slide candidate pitch deck when recruiters reply.",
+    icon: Mic,
   },
 ];
 
 const FAQS = [
   {
-    q: "Does it ever send emails or apply without asking me?",
-    a: "Never. Every application email, warm referral, and form submission stays in Level 2 Preview until you explicitly review and approve it.",
+    q: "Is NeuralJobs really free to use from day one?",
+    a: "Yes. Open the workspace and start using the Command Center, Job Pipeline, Radar, Auto-Fill Vault, Interview Partner, and Pitch Deck immediately—no credit card, no sign-up wall, and no paused server.",
   },
   {
-    q: "Is this limited to one city or one job role?",
-    a: "No. It is 100% global and open to any person, any role, anywhere in the world—remote, hybrid, or on-site. Set your target role and location in seconds.",
+    q: "Does it ever send emails or submit forms without my permission?",
+    a: "Never. Every application email, referral note, and form fill stays in review mode until you explicitly click to send or submit. You stay in complete control.",
   },
   {
-    q: "Where do my application emails go out from?",
-    a: "Directly from your own email / Gmail with your resume attached, so hiring managers and recruiters reply straight to your inbox.",
+    q: "Where is my data stored?",
+    a: "In browser mode, your profile, jobs, vault, and decks stay strictly in your own browser storage (localStorage). We never store your portal passwords, and you can export a full JSON backup anytime.",
   },
   {
-    q: "Does it work with my local Llama AI model?",
-    a: "Yes. Run it online right here in your browser, or connect the local FastAPI backend to power Neural Copilot privately with Ollama (Llama 3.2) and Playwright.",
+    q: "Does it work for roles outside one city or country?",
+    a: "Yes. Target India, global remote, hybrid, or visa-sponsored roles anywhere in the world—for engineering, product, design, operations, or any career track.",
   },
 ];
 
-const GLOBAL_COMPANIES = [
+const COMPANIES = [
   "Stripe",
   "Linear",
   "Figma",
@@ -75,7 +104,7 @@ const GLOBAL_COMPANIES = [
   "Microsoft",
   "Google",
   "Razorpay",
-  "Deloitte",
+  "Atlassian",
   "Uber",
   "Salesforce",
   "Shopify",
@@ -87,57 +116,58 @@ export default function LandingPage({ onOpenAuth, onTryDemo }) {
 
   return (
     <div className="min-h-screen bg-[#fafaf9] text-[#111111]">
-      {/* Clean Minimal Navbar */}
+      {/* Sticky Minimal Company Header */}
       <header className="sticky top-0 z-30 bg-[#fafaf9]/90 backdrop-blur-md border-b border-stone-200/80">
-        <div className="max-w-6xl mx-auto px-5 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-xl bg-[#111111] text-white flex items-center justify-center font-bold text-sm">
+        <div className="max-w-6xl mx-auto px-5 h-16 flex items-center justify-between gap-4">
+          <a href="#" className="flex items-center gap-2.5">
+            <div className="h-8 w-8 rounded-xl bg-[#111111] text-white flex items-center justify-center font-bold text-sm shadow-xs">
               N
             </div>
             <span className="font-bold tracking-tight text-base">NeuralJobs</span>
             <span className="hidden sm:inline-block text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-              Worldwide
+              Free &amp; Open
             </span>
-          </div>
+          </a>
 
           <nav className="hidden md:flex items-center gap-7 text-sm text-stone-600 font-medium">
-            <a href="#how-it-works" className="hover:text-[#111111] transition">How it works</a>
-            <a href="#why-better" className="hover:text-[#111111] transition">Why NeuralJobs</a>
+            <a href="#platform" className="hover:text-[#111111] transition">Platform</a>
+            <a href="#workflow" className="hover:text-[#111111] transition">How it works</a>
+            <a href="#compare" className="hover:text-[#111111] transition">Why NeuralJobs</a>
             <a href="#faq" className="hover:text-[#111111] transition">FAQ</a>
           </nav>
 
           <div className="flex items-center gap-2.5">
             <button
               onClick={() => onOpenAuth("login")}
-              className="px-4 py-2 rounded-full text-sm font-semibold text-stone-700 hover:text-[#111111] hover:bg-stone-200/60 transition"
+              className="hidden sm:inline-flex px-4 py-2 rounded-full text-sm font-semibold text-stone-700 hover:text-[#111111] hover:bg-stone-200/60 transition"
             >
-              Quick setup
+              Personalize
             </button>
             <button
               onClick={onTryDemo}
-              className="px-4 py-2 rounded-full bg-[#111111] hover:bg-stone-800 text-white text-sm font-semibold transition shadow-sm"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#111111] hover:bg-stone-800 text-white text-sm font-semibold transition shadow-sm"
             >
-              Get started free
+              Open workspace <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
       </header>
 
-      {/* Hero Section — Hopin-Inspired Editorial + Interactive Chat Preview */}
+      {/* Hero Section */}
       <section className="max-w-6xl mx-auto px-5 pt-14 pb-20 lg:pt-20 lg:pb-24">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
           <div className="lg:col-span-6 space-y-6 fade-up">
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white border border-stone-200 text-xs font-medium text-stone-700 shadow-xs">
-              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-              Open to any person · any role · anywhere in the world
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              One career OS · Free forever · No sign-up wall
             </div>
 
-            <h1 className="text-4xl sm:text-5xl lg:text-[56px] font-extrabold tracking-tight leading-[1.06] text-[#111111]">
-              Get hired before anyone else applies.
+            <h1 className="text-4xl sm:text-5xl lg:text-[54px] font-extrabold tracking-tight leading-[1.06] text-[#111111]">
+              The modern career OS for faster hiring.
             </h1>
 
             <p className="text-base sm:text-lg text-stone-600 leading-relaxed max-w-xl">
-              NeuralJobs finds hidden roles minutes after hiring managers post them on LinkedIn &amp; X, drafts tailored applications from your own Gmail, and connects you with warm referrals—all in one effortless chat.
+              Discover direct company roles and hidden hiring posts, draft tailored outreach from your own Gmail, auto-fill applications safely, and prepare with mock interviews and pitch decks—in one clean workspace.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -145,108 +175,108 @@ export default function LandingPage({ onOpenAuth, onTryDemo }) {
                 onClick={onTryDemo}
                 className="inline-flex items-center gap-2 px-6 py-3.5 rounded-full bg-[#111111] hover:bg-stone-800 text-white text-sm font-semibold shadow-md transition"
               >
-                Start free — no sign-up <ArrowRight className="h-4 w-4" />
+                Launch free workspace <ArrowRight className="h-4 w-4" />
               </button>
-              <button
-                onClick={() => onOpenAuth("signup")}
+              <a
+                href="#platform"
                 className="inline-flex items-center gap-2 px-6 py-3.5 rounded-full bg-white hover:bg-stone-100 border border-stone-300 text-[#111111] text-sm font-semibold transition"
               >
-                Customize profile first
-              </button>
+                Explore platform
+              </a>
             </div>
 
-            <div className="flex flex-wrap items-center gap-5 pt-2 text-xs text-stone-500 font-medium">
-              <span className="inline-flex items-center gap-1.5">
-                <ShieldCheck className="h-4 w-4 text-emerald-600" /> Zero blind sends
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <Mail className="h-4 w-4 text-stone-700" /> Sent from your own Gmail
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <Sparkles className="h-4 w-4 text-stone-700" /> Works with local Llama 3.2
-              </span>
+            <div className="grid grid-cols-3 gap-4 pt-4 max-w-md border-t border-stone-200/80">
+              <div>
+                <div className="text-lg font-extrabold tracking-tight">24+</div>
+                <div className="text-[11px] text-stone-500 font-medium">Direct ATS boards</div>
+              </div>
+              <div>
+                <div className="text-lg font-extrabold tracking-tight">10</div>
+                <div className="text-[11px] text-stone-500 font-medium">Portal auto-fill guides</div>
+              </div>
+              <div>
+                <div className="text-lg font-extrabold tracking-tight">$0</div>
+                <div className="text-[11px] text-stone-500 font-medium">To start &amp; use daily</div>
+              </div>
             </div>
           </div>
 
-          {/* Interactive Hopin-Style Live Chat Phone Mockup */}
+          {/* Interactive Product Preview Card */}
           <div className="lg:col-span-6 flex justify-center lg:justify-end fade-up">
-            <div className="w-full max-w-[410px] rounded-[32px] bg-white border border-stone-200 shadow-2xl shadow-stone-900/8 overflow-hidden">
-              {/* Phone Chat Header */}
+            <div className="w-full max-w-[430px] rounded-[28px] bg-white border border-stone-200 shadow-2xl shadow-stone-900/8 overflow-hidden">
               <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between bg-white">
                 <div className="flex items-center gap-3">
-                  <div className="h-9 w-9 rounded-full bg-[#111111] text-white flex items-center justify-center font-bold text-sm">
+                  <div className="h-9 w-9 rounded-xl bg-[#111111] text-white flex items-center justify-center font-bold text-sm">
                     N
                   </div>
                   <div>
-                    <div className="text-sm font-bold leading-none">NeuralJobs</div>
+                    <div className="text-sm font-bold leading-none">Command OS</div>
                     <div className="text-[11px] text-emerald-600 font-medium mt-1 flex items-center gap-1">
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> online · scanning globally
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> Ready · review before sending
                     </div>
                   </div>
                 </div>
-                <span className="text-[11px] text-stone-400 font-medium">Today</span>
+                <span className="text-[11px] text-stone-400 font-medium">Live preview</span>
               </div>
 
-              {/* Chat Thread Preview */}
               <div className="p-4 space-y-3 bg-[#f7f7f5]">
                 <div className="bg-white border border-stone-200/90 rounded-2xl rounded-tl-sm p-3.5 text-xs text-stone-700 shadow-xs">
                   <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 mb-1">
-                    <Clock className="h-3.5 w-3.5" /> Found 4 min after posting · Hidden role
+                    <Clock className="h-3.5 w-3.5" /> Direct hiring post · Matched to your profile
                   </div>
-                  Hiring lead at <strong>Stripe</strong> just posted this on LinkedIn. Not on any job portal yet.
+                  Engineering lead at <strong>Stripe</strong> shared a new opening. Shortlisted with tailored outreach and referral drafts ready.
                 </div>
 
-                {/* Interactive Job Card inside Chat */}
                 <div className="bg-white border border-stone-200 rounded-2xl p-4 shadow-sm space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="text-sm font-bold text-[#111111]">AI Product &amp; Ops Specialist</div>
-                      <div className="text-xs text-stone-500 mt-0.5">Stripe · Remote (Worldwide)</div>
+                      <div className="text-sm font-bold text-[#111111]">Product &amp; AI Engineer</div>
+                      <div className="text-xs text-stone-500 mt-0.5">Stripe · India / Remote</div>
                     </div>
                     <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
                       96% Match
                     </span>
                   </div>
                   <div className="flex flex-wrap gap-1.5 text-[11px]">
-                    <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 font-medium">Hidden Post</span>
-                    <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 font-medium">First 5 applicants</span>
-                    <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 font-medium">Visa / Remote</span>
+                    <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 font-medium">Direct ATS</span>
+                    <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 font-medium">Gmail draft ready</span>
+                    <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 font-medium">Auto-fill ready</span>
                   </div>
                   <div className="flex items-center gap-2 pt-1">
                     <button
                       onClick={() => setDemoApplied(true)}
-                      className={`flex-1 py-2 rounded-xl text-xs font-semibold transition ${
+                      className={`flex-1 py-2.5 rounded-xl text-xs font-semibold transition ${
                         demoApplied
                           ? "bg-emerald-600 text-white"
                           : "bg-[#111111] hover:bg-stone-800 text-white"
                       }`}
                     >
-                      {demoApplied ? "Applied via Gmail ✓" : "Auto apply"}
+                      {demoApplied ? "Draft prepared ✓" : "Review & apply"}
                     </button>
                     <button
-                      onClick={() => onOpenAuth("signup")}
-                      className="px-3.5 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 text-xs font-semibold transition"
+                      onClick={onTryDemo}
+                      className="px-3.5 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 text-xs font-semibold transition"
                     >
-                      Referral
+                      Open app
                     </button>
                   </div>
                 </div>
 
                 {demoApplied && (
                   <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 text-xs text-emerald-900 fade-up">
-                    <strong>Draft ready from your Gmail.</strong> Attached your resume—you&apos;re one of the first 5 applicants!
+                    <strong>Human-in-the-loop protected.</strong> Your tailored email opens in Gmail so you inspect and send it yourself.
                   </div>
                 )}
               </div>
 
-              {/* Phone Bottom Input Bar */}
               <div className="px-4 py-3 bg-white border-t border-stone-100 flex items-center gap-2">
-                <div className="flex-1 px-3.5 py-2 rounded-full bg-stone-100 text-xs text-stone-400">
-                  Message NeuralJobs...
+                <div className="flex-1 px-3.5 py-2 rounded-full bg-stone-100 text-xs text-stone-500">
+                  “Find remote frontend roles &amp; draft referrals...”
                 </div>
                 <button
-                  onClick={() => onOpenAuth("signup")}
-                  className="h-8 w-8 rounded-full bg-[#111111] text-white flex items-center justify-center"
+                  onClick={onTryDemo}
+                  aria-label="Try command center"
+                  className="h-8 w-8 rounded-full bg-[#111111] hover:bg-stone-800 text-white flex items-center justify-center transition"
                 >
                   <Send className="h-3.5 w-3.5" />
                 </button>
@@ -256,34 +286,36 @@ export default function LandingPage({ onOpenAuth, onTryDemo }) {
         </div>
       </section>
 
-      {/* Subtle Company Strip */}
+      {/* Company Logo Strip */}
       <section className="border-y border-stone-200/80 bg-white py-7">
         <div className="max-w-6xl mx-auto px-5 text-center space-y-4">
-          <p className="text-xs font-semibold uppercase tracking-widest text-stone-400">
-            Hunt hidden roles &amp; warm referrals at companies worldwide
+          <p className="text-[11px] font-semibold uppercase tracking-widest text-stone-400">
+            Track direct openings &amp; referrals across global engineering and product teams
           </p>
           <div className="flex flex-wrap items-center justify-center gap-x-8 gap-y-3 text-sm font-bold text-stone-400">
-            {GLOBAL_COMPANIES.map((c) => (
+            {COMPANIES.map((c) => (
               <span key={c} className="hover:text-stone-800 transition">{c}</span>
             ))}
           </div>
         </div>
       </section>
 
-      {/* How It Works — 01 to 04 Editorial Grid */}
-      <section id="how-it-works" className="max-w-6xl mx-auto px-5 py-20 space-y-10">
-        <div className="max-w-2xl space-y-3">
-          <p className="text-xs font-bold uppercase tracking-widest text-emerald-700">How it works</p>
-          <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
-            Four things NeuralJobs does for you—all in one place.
-          </h2>
-          <p className="text-stone-600 text-base">
-            No bloated dashboards. No endless 30-field forms. Just fast, transparent job hunting built for how hiring actually works today.
+      {/* Platform — 4 Core Flagship Pillars */}
+      <section id="platform" className="max-w-6xl mx-auto px-5 py-20 space-y-10">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div className="max-w-2xl space-y-3">
+            <p className="text-xs font-bold uppercase tracking-widest text-emerald-700">Platform</p>
+            <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
+              Everything you need to land offers—nothing you don&apos;t.
+            </h2>
+          </div>
+          <p className="text-stone-500 text-sm max-w-sm">
+            Focused on the four workflows that actually move the needle, without cluttered dashboards or broken plug-ins.
           </p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {HOW_IT_WORKS.map((item) => {
+          {CORE_PILLARS.map((item) => {
             const Icon = item.icon;
             return (
               <div key={item.num} className="surface-card surface-card-hover rounded-3xl p-7 space-y-4">
@@ -303,52 +335,85 @@ export default function LandingPage({ onOpenAuth, onTryDemo }) {
         </div>
       </section>
 
-      {/* Why Better: Job Portals vs NeuralJobs */}
-      <section id="why-better" className="max-w-6xl mx-auto px-5 pb-20">
+      {/* How It Works — Clean 4-Step Strip */}
+      <section id="workflow" className="border-y border-stone-200/80 bg-white py-20">
+        <div className="max-w-6xl mx-auto px-5 space-y-10">
+          <div className="max-w-xl space-y-2.5">
+            <p className="text-xs font-bold uppercase tracking-widest text-emerald-700">How it works</p>
+            <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
+              From discovery to offer in four steps.
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            {WORKFLOW_STEPS.map((s) => {
+              const Icon = s.icon;
+              return (
+                <div key={s.step} className="rounded-2xl border border-stone-200 bg-[#fafaf9] p-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="h-7 w-7 rounded-full bg-[#111111] text-white text-xs font-bold flex items-center justify-center">
+                      {s.step}
+                    </span>
+                    <Icon className="h-4 w-4 text-stone-500" />
+                  </div>
+                  <h3 className="text-base font-bold">{s.title}</h3>
+                  <p className="text-xs text-stone-600 leading-relaxed">{s.desc}</p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* Comparison Section */}
+      <section id="compare" className="max-w-6xl mx-auto px-5 py-20">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div className="rounded-3xl bg-stone-100/90 border border-stone-200 p-7 space-y-4">
-            <span className="text-xs font-bold uppercase tracking-wider text-stone-500">Traditional job portals</span>
-            <h3 className="text-2xl font-bold text-stone-700">Why applying on portals feels broken</h3>
+            <span className="text-xs font-bold uppercase tracking-wider text-stone-500">Traditional job hunting</span>
+            <h3 className="text-2xl font-bold text-stone-700">Slow, scattered, and repetitive</h3>
             <ul className="space-y-3 text-sm text-stone-600">
               <li className="flex items-start gap-2.5">
                 <X className="h-4 w-4 text-rose-500 shrink-0 mt-0.5" />
-                Same public listing shown to 1,000+ applicants within hours.
+                Applying late to public listings buried under 1,000+ applicants.
               </li>
               <li className="flex items-start gap-2.5">
                 <X className="h-4 w-4 text-rose-500 shrink-0 mt-0.5" />
-                Copy-pasting your resume into repetitive ATS forms every night.
+                Re-typing the same resume fields across a dozen different portals.
               </li>
               <li className="flex items-start gap-2.5">
                 <X className="h-4 w-4 text-rose-500 shrink-0 mt-0.5" />
-                Weeks of silence followed by automated &ldquo;Unfortunately...&rdquo; rejections.
+                Tracking outreach, referrals, and interview prep in messy spreadsheets.
               </li>
             </ul>
           </div>
 
           <div className="rounded-3xl bg-[#111111] text-white p-7 space-y-4 shadow-xl">
             <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">With NeuralJobs</span>
-            <h3 className="text-2xl font-bold">Early-bird speed + warm referrals</h3>
+            <h3 className="text-2xl font-bold">Fast, structured, and under your control</h3>
             <ul className="space-y-3 text-sm text-stone-300">
               <li className="flex items-start gap-2.5">
                 <Check className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
-                Surface direct hiring-manager posts on LinkedIn &amp; X in the first-5 window.
+                Direct ATS boards, X-Ray radar, and post parsing in one command view.
               </li>
               <li className="flex items-start gap-2.5">
                 <Check className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
-                One-tap tailored email drafted from your real resume and sent from your Gmail.
+                Zero-password vault &amp; one-click bookmarklet to speed up every application.
               </li>
               <li className="flex items-start gap-2.5">
                 <Check className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
-                Warm 3-line referral notes to insiders who already posted #referral.
+                Human-reviewed Gmail drafts, scored mock interviews, and a 5-slide pitch deck.
               </li>
             </ul>
           </div>
         </div>
       </section>
 
-      {/* Clean FAQ Accordion */}
+      {/* FAQ */}
       <section id="faq" className="max-w-3xl mx-auto px-5 pb-20 space-y-6">
-        <h2 className="text-3xl font-extrabold tracking-tight text-center">Frequently asked questions</h2>
+        <div className="text-center space-y-2">
+          <p className="text-xs font-bold uppercase tracking-widest text-emerald-700">FAQ</p>
+          <h2 className="text-3xl font-extrabold tracking-tight">Frequently asked questions</h2>
+        </div>
         <div className="space-y-3">
           {FAQS.map((item, idx) => {
             const isOpen = openFaq === idx;
@@ -372,30 +437,50 @@ export default function LandingPage({ onOpenAuth, onTryDemo }) {
         </div>
       </section>
 
-      {/* Final CTA Footer */}
+      {/* Clean Company Footer */}
       <footer className="border-t border-stone-200 bg-white py-16">
-        <div className="max-w-4xl mx-auto px-5 text-center space-y-5">
-          <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
-            Your next role was posted 4 minutes ago.
-          </h2>
-          <p className="text-stone-600 text-sm sm:text-base">
-            Free to start. Open to any role, anywhere in the world.
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-            <button
-              onClick={onTryDemo}
-              className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#111111] hover:bg-stone-800 text-white text-sm font-semibold transition"
-            >
-              Get started free <ArrowRight className="h-4 w-4" />
-            </button>
-            <button
-              onClick={onTryDemo}
-              className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-stone-100 hover:bg-stone-200 text-[#111111] text-sm font-semibold transition"
-            >
-              <MessageCircle className="h-4 w-4" /> Open live workspace
-            </button>
+        <div className="max-w-5xl mx-auto px-5 space-y-12">
+          <div className="rounded-3xl bg-[#111111] text-white p-8 sm:p-12 text-center space-y-5 shadow-xl">
+            <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
+              Run your entire job search from one clean workspace.
+            </h2>
+            <p className="text-stone-300 text-sm sm:text-base max-w-xl mx-auto">
+              Zero cost to start. Zero sign-up walls. Built for candidates who want speed without losing control.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+              <button
+                onClick={onTryDemo}
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-white hover:bg-stone-100 text-[#111111] text-sm font-semibold transition"
+              >
+                Open free workspace <ArrowRight className="h-4 w-4" />
+              </button>
+              <button
+                onClick={() => onOpenAuth("login")}
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-stone-800 hover:bg-stone-700 text-white text-sm font-semibold transition border border-stone-700"
+              >
+                Personalize profile
+              </button>
+            </div>
           </div>
-          <p className="text-xs text-stone-400 pt-6">© 2026 NeuralJobs · Commercial Global AI Career OS</p>
+
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2 border-t border-stone-100 text-xs text-stone-500">
+            <div className="flex items-center gap-2">
+              <div className="h-6 w-6 rounded-lg bg-[#111111] text-white flex items-center justify-center font-bold text-[11px]">
+                N
+              </div>
+              <span className="font-bold text-[#111111]">NeuralJobs</span>
+              <span className="text-stone-400">·</span>
+              <span>© 2026 NeuralJobs · MIT Open Source</span>
+            </div>
+            <div className="flex items-center gap-5">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" /> Privacy-first browser storage
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Layers className="h-3.5 w-3.5 text-stone-500" /> Zero blind sends
+              </span>
+            </div>
+          </div>
         </div>
       </footer>
     </div>

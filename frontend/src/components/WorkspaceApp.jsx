@@ -43,7 +43,7 @@ import {
 
 const NAV_ITEMS = [
   { id: "command", label: "Command OS", icon: Sparkles },
-  { id: "jobs", label: "Job Hunter", icon: Briefcase },
+  { id: "jobs", label: "Job Pipeline", icon: Briefcase },
   { id: "chat", label: "AI Chat", icon: MessageSquare },
   { id: "browser", label: "AI Browser", icon: Globe },
   { id: "skills", label: "Skills & Learn", icon: Brain },
@@ -206,17 +206,23 @@ export default function WorkspaceApp({
   const [memForm, setMemForm] = useState({ category: "career", key_name: "", value: "" });
   const isCloudUser = user?.authProvider === "supabase";
   const isBrowserUser = user?.authProvider === "browser";
-  const visibleNavItems = NAV_ITEMS.filter((item) => !((isCloudUser || isBrowserUser) && item.id === "code"));
+  const visibleNavItems = NAV_ITEMS.filter((item) => {
+    if (isBrowserUser) return item.id === "command" || item.id === "jobs";
+    if (isCloudUser) return item.id === "command" || item.id === "jobs" || item.id === "chat";
+    return true;
+  });
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" });
   }, []);
 
   useEffect(() => {
-    if (isCloudUser && tab === "code") {
-      setTab("jobs");
+    if (isBrowserUser && !["command", "jobs"].includes(tab)) {
+      setTab("command");
+    } else if (isCloudUser && !["command", "jobs", "chat"].includes(tab)) {
+      setTab("command");
     }
-  }, [isCloudUser, tab]);
+  }, [isBrowserUser, isCloudUser, tab]);
 
   useEffect(() => {
     if (chatScrollRef.current) {
@@ -253,14 +259,14 @@ export default function WorkspaceApp({
             </div>
             <div className="leading-tight">
               <div className="flex items-center gap-2">
-                <span className="font-bold text-sm tracking-tight">Neural AI OS</span>
+                <span className="font-bold text-sm tracking-tight">NeuralJobs</span>
                 <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  {isBrowserUser ? "Zero-Cost Browser" : isCloudDemo ? "Cloud Demo" : isCloudUser ? (hasGeminiKey ? "Gemini BYOK" : "Cloud Session") : llmMode === "gemini" ? "Gemini API" : llmMode === "ollama" ? "Llama 3.2" : "Llama · Gemini"}
+                  {isBrowserUser ? "Free Workspace" : isCloudDemo ? "Preview" : isCloudUser ? "Cloud" : "Local"}
                 </span>
               </div>
               <div className="text-[11px] text-stone-500 hidden sm:block">
-                {isCloudUser ? "Browse · Knowledge · Jobs · Referrals" : "Browse · Learn · Skills · Think · Code"}
+                {isBrowserUser ? "Command · Radar · Auto-Fill · Interviews" : isCloudUser ? "Command · Pipeline · AI Chat" : "Local Developer Workspace"}
               </div>
             </div>
           </div>
@@ -293,7 +299,7 @@ export default function WorkspaceApp({
               <RefreshCw className="h-4 w-4" />
             </button>
             <button
-              onClick={() => setTab("skills")}
+              onClick={() => setTab("jobs")}
               className="hidden sm:inline-flex items-center gap-2 pl-2 pr-3 py-1 rounded-full bg-stone-100 hover:bg-stone-200/80 text-xs font-semibold transition"
             >
               <span className="h-6 w-6 rounded-full bg-[#111111] text-white flex items-center justify-center text-[11px]">
