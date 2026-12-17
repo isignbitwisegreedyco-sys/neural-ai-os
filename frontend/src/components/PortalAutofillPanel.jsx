@@ -6,10 +6,13 @@ import {
   ClipboardCheck,
   Copy,
   ExternalLink,
+  FileText,
   KeyRound,
+  Loader2,
   Search,
   ShieldCheck,
   Sparkles,
+  Upload,
 } from "lucide-react";
 import {
   DEFAULT_JOB_PORTALS,
@@ -22,12 +25,28 @@ export default function PortalAutofillPanel({
   profile = {},
   applicationVault = {},
   portalSessions = {},
+  activeResumeName = "",
+  autoFillNotice = "",
+  onUploadResume,
   onUpdateVault,
   onTogglePortalSession,
   onUpdateProfileFields,
   onOpenRadarQuery,
 }) {
   const [copiedKey, setCopiedKey] = useState("");
+  const [uploadingResume, setUploadingResume] = useState(false);
+
+  const handleResumeSelect = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !onUploadResume) return;
+    setUploadingResume(true);
+    try {
+      await onUploadResume(file);
+    } finally {
+      setUploadingResume(false);
+    }
+  };
 
   const copyVal = (key, text) => {
     navigator.clipboard?.writeText(text || "");
@@ -84,6 +103,37 @@ export default function PortalAutofillPanel({
           <strong>Confirm Signed In</strong>, and click your <strong>1-Click Auto-Fill Bookmarklet</strong> on any job
           application page to populate all matching fields automatically before you review and submit.
         </p>
+      </div>
+
+      {/* Resume -> Auto-Fill Vault Extractor Bar */}
+      <div className="surface-card rounded-3xl p-5 flex flex-wrap items-center justify-between gap-4 border border-emerald-200/80 bg-emerald-50/40">
+        <div className="space-y-1 min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-extrabold text-[#111111] flex items-center gap-1.5">
+              <FileText className="h-4 w-4 text-emerald-700" /> Sync Resume into Auto-Fill Vault
+            </span>
+            <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-white border border-stone-200 text-stone-700">
+              {activeResumeName ? `Active: ${activeResumeName}` : "No resume parsed yet"}
+            </span>
+          </div>
+          <p className="text-xs text-stone-600">
+            Upload your PDF, DOCX, or TXT resume once to auto-fill Name, Email, Phone, LinkedIn, GitHub, Degree, College, Skills, and Cover Pitch.
+          </p>
+          {autoFillNotice && (
+            <p className="text-xs font-semibold text-emerald-800">{autoFillNotice}</p>
+          )}
+        </div>
+        <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#111111] hover:bg-stone-800 text-white text-xs font-semibold transition shrink-0">
+          {uploadingResume ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+          {uploadingResume ? "Extracting Fields..." : "Upload Resume to Auto-Fill"}
+          <input
+            type="file"
+            accept=".pdf,.docx,.txt,.md"
+            disabled={uploadingResume}
+            onChange={handleResumeSelect}
+            className="hidden"
+          />
+        </label>
       </div>
 
       {/* 1-Click Bookmarklet + Copy All Bar */}

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import JobHunterWorkspace from "./JobHunterWorkspace";
 import CommandCenterTab from "./CommandCenterTab";
+import { generateInterviewSession, generatePitchDeck } from "../lib/wishCommander";
 import {
   AlertCircle,
   Bookmark,
@@ -180,6 +181,7 @@ export default function WorkspaceApp({
   onTogglePortalSession,
 }) {
   const [tab, setTab] = useState("command");
+  const [commandPanel, setCommandPanel] = useState("radar");
   const [showKeyBox, setShowKeyBox] = useState(false);
   const [geminiKeyInput, setGeminiKeyInput] = useState("");
   const [expandedThoughts, setExpandedThoughts] = useState({});
@@ -246,6 +248,41 @@ export default function WorkspaceApp({
 
   const toggleThought = (id) => {
     setExpandedThoughts((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const activeResumeName =
+    documents.find((d) => d.is_resume)?.filename ||
+    documents[0]?.filename ||
+    profileForm?.resume_filename ||
+    "";
+
+  const handleStartJobInterview = (job) => {
+    const sess = generateInterviewSession(
+      job?.title || profileForm?.target_role,
+      job?.company || "Target Company",
+      profileForm
+    );
+    onSetInterviewSession?.(sess);
+    setCommandPanel("interview");
+    setTab("command");
+    setJobNotice?.(`Prepared 4-round mock interview for ${sess.role} at ${sess.company}.`);
+  };
+
+  const handleStartJobDeck = (job) => {
+    const deck = generatePitchDeck(
+      job?.title || profileForm?.target_role,
+      job?.company || "Target Company",
+      profileForm
+    );
+    onSetPitchDeck?.(deck);
+    setCommandPanel("deck");
+    setTab("command");
+    setJobNotice?.(`Generated 5-slide pitch deck for ${deck.title}.`);
+  };
+
+  const handleOpenAutofillVault = () => {
+    setCommandPanel("autofill");
+    setTab("command");
   };
 
   return (
@@ -369,6 +406,11 @@ export default function WorkspaceApp({
             pitchDeck={pitchDeck}
             agentLogs={agentLogs}
             isBrowserMode={isBrowserUser}
+            panel={commandPanel}
+            onChangePanel={setCommandPanel}
+            activeResumeName={activeResumeName}
+            autoFillNotice={jobNotice || fileNotice}
+            onUploadResume={(file) => handleFileUpload(file, true, "autofill")}
             onAddBoard={onAddBoard}
             onToggleBoard={onToggleBoard}
             onRemoveBoard={onRemoveBoard}
@@ -1390,6 +1432,9 @@ export default function WorkspaceApp({
             onImportRun={onImportRun}
             onBuildDraftPair={onBuildDraftPair}
             onReadySendEmail={onReadySendEmail}
+            onStartJobInterview={handleStartJobInterview}
+            onStartJobDeck={handleStartJobDeck}
+            onOpenAutofillVault={handleOpenAutofillVault}
           />
         )}
       </main>

@@ -3,13 +3,17 @@ import {
   AlertCircle,
   Bookmark,
   CheckCircle2,
+  Clock,
   ExternalLink,
   FileText,
+  KeyRound,
   Loader2,
   Mail,
   MapPin,
+  Mic,
   Play,
   Plus,
+  Presentation,
   Radar,
   RefreshCw,
   Send,
@@ -31,10 +35,22 @@ function extractJobDetails(job) {
   return {
     source: details.source || job.source || "AI Discovery",
     matched_skills: Array.isArray(details.matched_skills) ? details.matched_skills : [],
+    reasons: Array.isArray(details.reasons) ? details.reasons : [],
+    freshness_label: details.freshness_label || job.freshness_label || "",
+    posted_ts: Number(details.posted_ts || job.posted_ts || 0),
     application_email: details.application_email || null,
     referral_leads: Array.isArray(details.referral_leads) ? details.referral_leads : [],
     referral_drafts: Array.isArray(details.referral_drafts) ? details.referral_drafts : [],
   };
+}
+
+function isFreshJob(job) {
+  const d = extractJobDetails(job);
+  if (d.posted_ts > 0) {
+    return Date.now() / 1000 - d.posted_ts <= 7 * 86400;
+  }
+  const label = (d.freshness_label || "").toLowerCase();
+  return /^(just now|today|\d+[mh] ago|[1-7]d ago|fresh)/.test(label);
 }
 
 export default function JobHunterWorkspace({
@@ -65,9 +81,14 @@ export default function JobHunterWorkspace({
   onImportRun,
   onBuildDraftPair,
   onReadySendEmail,
+  onStartJobInterview,
+  onStartJobDeck,
+  onOpenAutofillVault,
 }) {
   const [jobSubTab, setJobSubTab] = useState("ready");
   const [showAddJob, setShowAddJob] = useState(false);
+  const [freshOnly, setFreshOnly] = useState(false);
+  const [uploadingResume, setUploadingResume] = useState(false);
   const [hunting, setHunting] = useState(false);
   const [sendingKey, setSendingKey] = useState("");
   const [confirmL3Send, setConfirmL3Send] = useState(false);
@@ -88,6 +109,7 @@ export default function JobHunterWorkspace({
     () =>
       allJobs.filter((j) => {
         if (POST_SEND_STATUSES.has(j.status)) return false;
+        if (freshOnly && !isFreshJob(j)) return false;
         const d = extractJobDetails(j);
         return (
           j.status === "ready_to_send" ||
@@ -95,13 +117,28 @@ export default function JobHunterWorkspace({
           Boolean(d.application_email?.subject)
         );
       }),
-    [allJobs]
+    [allJobs, freshOnly]
   );
-  const activeJobs = allJobs;
+  const activeJobs = useMemo(
+    () => (freshOnly ? allJobs.filter((j) => isFreshJob(j)) : allJobs),
+    [allJobs, freshOnly]
+  );
   const trackedJobs = allJobs.filter((j) =>
     ["applied", "referral_sent", "interview", "offer", "rejected", "saved"].includes(j.status)
   );
   const activeResume = documents.find((d) => d.is_resume) || documents[0];
+
+  const handleTopResumeUpload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !handleFileUpload) return;
+    setUploadingResume(true);
+    try {
+      await handleFileUpload(file, true, "jobs");
+    } finally {
+      setUploadingResume(false);
+    }
+  };
 
   const getPairState = (job) => {
     const base = extractJobDetails(job);
@@ -266,15 +303,37 @@ export default function JobHunterWorkspace({
               Researches official company career portals, followed companies, and employee posts, finds potential referrers, and pre-writes resume-grounded apply + referral emails into Ready to send.
             </p>
           </div>
-          <button
-            type="button"
-            disabled={hunting}
-            onClick={handleLaunchHunt}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#111111] hover:bg-stone-800 disabled:opacity-50 text-white text-xs font-semibold transition shadow-sm"
-          >
-            {hunting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
-            {hunting ? "Hunting Portals & Referrers..." : "Find Jobs + Referrals Now"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="cursor-pointer inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-stone-100 hover:bg-stone-200 text-[#111111] text-xs font-semibold transition">
+              {uploadingResume ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+              {uploadingResume ? "Parsing Resume..." : activeResume ? "Update Resume" : "Upload Resume"}
+              <input
+                type="file"
+                accept=".pdf,.docx,.txt,.md"
+                disabled={uploadingResume}
+                onChange={handleTopResumeUpload}
+                className="hidden"
+              />
+            </label>
+            {onOpenAutofillVault && (
+              <button
+                type="button"
+                onClick={onOpenAutofillVault}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-full bg-stone-100 hover:bg-stone-200 text-[#111111] text-xs font-semibold transition"
+              >
+                <KeyRound className="h-3.5 w-3.5" /> Auto-Fill Vault
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={hunting}
+              onClick={handleLaunchHunt}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#111111] hover:bg-stone-800 disabled:opacity-50 text-white text-xs font-semibold transition shadow-sm"
+            >
+              {hunting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+              {hunting ? "Hunting Portals & Referrers..." : "Find Jobs + Referrals Now"}
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs">
@@ -397,12 +456,25 @@ export default function JobHunterWorkspace({
           ))}
         </div>
 
-        <button
-          onClick={() => setShowAddJob(!showAddJob)}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#111111] text-white text-xs font-semibold"
-        >
-          <Plus className="h-3.5 w-3.5" /> Add role manually
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setFreshOnly((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold border transition ${
+              freshOnly
+                ? "bg-emerald-600 text-white border-emerald-600"
+                : "bg-white text-stone-700 border-stone-200 hover:bg-stone-50"
+            }`}
+          >
+            <Clock className="h-3.5 w-3.5" /> {freshOnly ? "Fresh Only (<=7d): On" : "Fresh Only (<=7d)"}
+          </button>
+          <button
+            onClick={() => setShowAddJob(!showAddJob)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#111111] text-white text-xs font-semibold"
+          >
+            <Plus className="h-3.5 w-3.5" /> Add role manually
+          </button>
+        </div>
       </div>
 
       {showAddJob && (
@@ -497,6 +569,11 @@ export default function JobHunterWorkspace({
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
                           {job.match_score || 85}% match
                         </span>
+                        {base.freshness_label && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                            <Clock className="h-2.5 w-2.5" /> {base.freshness_label}
+                          </span>
+                        )}
                       </div>
                       <h3 className="text-base font-extrabold">{job.title}</h3>
                       <div className="flex flex-wrap items-center gap-3 text-xs text-stone-500">
@@ -519,6 +596,24 @@ export default function JobHunterWorkspace({
                         >
                           Show link <ExternalLink className="h-3 w-3" />
                         </a>
+                      )}
+                      {onStartJobInterview && (
+                        <button
+                          type="button"
+                          onClick={() => onStartJobInterview(job)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-stone-200 hover:bg-stone-100 text-xs font-semibold"
+                        >
+                          <Mic className="h-3 w-3" /> Prep Interview
+                        </button>
+                      )}
+                      {onStartJobDeck && (
+                        <button
+                          type="button"
+                          onClick={() => onStartJobDeck(job)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-stone-200 hover:bg-stone-100 text-xs font-semibold"
+                        >
+                          <Presentation className="h-3 w-3" /> Pitch Deck
+                        </button>
                       )}
                       <button
                         type="button"
@@ -678,12 +773,19 @@ export default function JobHunterWorkspace({
               No roles discovered yet. Click &ldquo;Find Jobs + Referrals Now&rdquo; above or add a role manually.
             </div>
           ) : (
-            activeJobs.map((job) => (
+            activeJobs.map((job) => {
+              const dropMeta = extractJobDetails(job);
+              return (
               <article key={job.id} className="surface-card rounded-2xl p-5 space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="text-xs font-bold text-stone-500">
-                      {job.company} · {extractJobDetails(job).source}
+                    <div className="text-xs font-bold text-stone-500 flex flex-wrap items-center gap-1.5">
+                      <span>{job.company} · {dropMeta.source}</span>
+                      {dropMeta.freshness_label && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                          <Clock className="h-2.5 w-2.5" /> {dropMeta.freshness_label}
+                        </span>
+                      )}
                     </div>
                     <h3 className="text-sm font-bold">{job.title}</h3>
                     <div className="text-xs text-stone-500 flex items-center gap-1 mt-0.5">
@@ -714,6 +816,24 @@ export default function JobHunterWorkspace({
                         Show link <ExternalLink className="h-3 w-3" />
                       </a>
                     )}
+                    {onStartJobInterview && (
+                      <button
+                        type="button"
+                        onClick={() => onStartJobInterview(job)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-semibold"
+                      >
+                        <Mic className="h-3 w-3" /> Prep Interview
+                      </button>
+                    )}
+                    {onStartJobDeck && (
+                      <button
+                        type="button"
+                        onClick={() => onStartJobDeck(job)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-xs font-semibold"
+                      >
+                        <Presentation className="h-3 w-3" /> Pitch Deck
+                      </button>
+                    )}
                   </div>
                   <div className="flex items-center gap-1">
                     <button
@@ -734,7 +854,8 @@ export default function JobHunterWorkspace({
                   </div>
                 </div>
               </article>
-            ))
+              );
+            })
           )}
         </div>
       )}

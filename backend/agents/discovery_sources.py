@@ -1,13 +1,69 @@
 """Real public discovery across official company portals, employee posts, and referral leads."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+import hashlib
 import json
 import re
+import urllib.parse
 import urllib.request
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from agents.browser_agent import web_search
-from agents.resume_matcher import extract_public_emails, is_scam_or_spam, sanitize_http_url
+from agents.resume_matcher import (
+    build_tailored_application_email,
+    build_tailored_referral_message,
+    extract_public_emails,
+    is_scam_or_spam,
+    parse_resume_evidence,
+    sanitize_http_url,
+    score_opportunity,
+)
+
+_SAFE_SLUG_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _format_freshness(raw_ts: Any) -> Tuple[str, float, str]:
+    """Convert an ISO string or epoch timestamp into (freshness_label, epoch_seconds, iso_str)."""
+    if raw_ts is None or raw_ts == "":
+        return "Direct ATS", 0.0, ""
+    dt: Optional[datetime] = None
+    if isinstance(raw_ts, (int, float)):
+        secs = float(raw_ts) / 1000.0 if float(raw_ts) > 1e12 else float(raw_ts)
+        if secs > 0:
+            dt = datetime.fromtimestamp(secs, tz=timezone.utc)
+    elif isinstance(raw_ts, str):
+        s = raw_ts.strip()
+        if s.isdigit():
+            val = float(s)
+            secs = val / 1000.0 if val > 1e12 else val
+            dt = datetime.fromtimestamp(secs, tz=timezone.utc)
+        else:
+            try:
+                dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+            except ValueError:
+                dt = None
+    if not dt:
+        return "Direct ATS", 0.0, ""
+
+    now = datetime.now(timezone.utc)
+    age_seconds = max(0.0, (now - dt).total_seconds())
+    hours = int(age_seconds // 3600)
+    days = int(age_seconds // 86400)
+    if hours < 1:
+        label = "Fresh · Just now"
+    elif hours < 24:
+        label = f"Fresh · {hours}h ago"
+    elif days <= 7:
+        label = f"Fresh · {days}d ago"
+    elif days <= 30:
+        label = f"Posted {days}d ago"
+    else:
+        label = f"Posted {max(1, days // 30)}mo ago"
+    return label, dt.timestamp(), dt.isoformat()
 
 _ATS_HOST_CLAUSE = (
     "(site:boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.ashbyhq.com "
@@ -70,47 +126,59 @@ def _extract_company_from_result(title: str, url: str) -> str:
     return "Hiring Company"
 
 
-def fetch_greenhouse_jobs(company_slug: str, role_filter: str = "", limit: int = 8) -> List[Dict[str, Any]]:
-    """Fetch public job listings from Greenhouse's official board API."""
-    url = f"https://boards-api.greenhouse.io/v1/boards/{company_slug}/jobs?content=true"
+def fetch_greenhouse_jobs(company_slug: str, role_filter: str = "", limit: int = 8, company_name: str = "") -> List[Dict[str, Any]]:
+    """Fetch public job listings from Greenhouse's official board API, sorted newest first."""
+    slug = (company_slug or "").strip()
+    if not _SAFE_SLUG_RE.match(slug):
+        return []
+    url = f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true"
     req = urllib.request.Request(url, headers={"User-Agent": "NeuralAIOS/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=6) as resp:
+        with urllib.request.urlopen(req, timeout=4) as resp:
             if resp.status != 200:
                 return []
             payload = json.loads(resp.read().decode("utf-8", errors="replace"))
     except Exception:
         return []
 
+    label_company = (company_name or "").strip() or slug.replace("-", " ").title()
     results: List[Dict[str, Any]] = []
     for item in payload.get("jobs") or []:
         title = str(item.get("title") or "").strip()
         loc = str(((item.get("location") or {}).get("name")) or "Any location").strip()
-        job_url = str(item.get("absolute_url") or "").strip()
+        job_url = sanitize_http_url(str(item.get("absolute_url") or ""))
         content = re.sub(r"<[^>]+>", " ", str(item.get("content") or ""))
         snippet = re.sub(r"\s+", " ", content).strip()[:360]
         if not title or not _matches_role(f"{title} {snippet}", role_filter):
             continue
+        fresh_label, posted_ts, posted_at = _format_freshness(
+            item.get("updated_at") or item.get("first_published")
+        )
         results.append({
             "title": title[:160],
-            "company": company_slug.replace("-", " ").title(),
+            "company": label_company,
             "location": loc,
-            "source": "Followed Company Portal (Greenhouse)",
+            "source": "Company Portal (Greenhouse)",
             "source_url": job_url,
             "snippet": snippet,
             "contact_email": (extract_public_emails(snippet) or [""])[0],
+            "posted_at": posted_at,
+            "posted_ts": posted_ts,
+            "freshness_label": fresh_label,
         })
-        if len(results) >= limit:
-            break
-    return results
+    results.sort(key=lambda r: r.get("posted_ts", 0.0), reverse=True)
+    return results[:limit]
 
 
-def fetch_lever_jobs(company_slug: str, role_filter: str = "", limit: int = 8) -> List[Dict[str, Any]]:
-    """Fetch public job listings from Lever's official postings API."""
-    url = f"https://api.lever.co/v0/postings/{company_slug}?mode=json"
+def fetch_lever_jobs(company_slug: str, role_filter: str = "", limit: int = 8, company_name: str = "") -> List[Dict[str, Any]]:
+    """Fetch public job listings from Lever's official postings API, sorted newest first."""
+    slug = (company_slug or "").strip()
+    if not _SAFE_SLUG_RE.match(slug):
+        return []
+    url = f"https://api.lever.co/v0/postings/{slug}?mode=json"
     req = urllib.request.Request(url, headers={"User-Agent": "NeuralAIOS/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=6) as resp:
+        with urllib.request.urlopen(req, timeout=4) as resp:
             if resp.status != 200:
                 return []
             items = json.loads(resp.read().decode("utf-8", errors="replace"))
@@ -120,27 +188,108 @@ def fetch_lever_jobs(company_slug: str, role_filter: str = "", limit: int = 8) -
     if not isinstance(items, list):
         return []
 
+    label_company = (company_name or "").strip() or slug.replace("-", " ").title()
     results: List[Dict[str, Any]] = []
     for item in items:
         title = str(item.get("text") or "").strip()
         cats = item.get("categories") or {}
         loc = str(cats.get("location") or "Any location").strip()
-        job_url = str(item.get("hostedUrl") or "").strip()
+        job_url = sanitize_http_url(str(item.get("hostedUrl") or ""))
         snippet = re.sub(r"\s+", " ", str(item.get("descriptionPlain") or "")).strip()[:360]
         if not title or not _matches_role(f"{title} {snippet}", role_filter):
             continue
+        fresh_label, posted_ts, posted_at = _format_freshness(item.get("createdAt"))
         results.append({
             "title": title[:160],
-            "company": company_slug.replace("-", " ").title(),
+            "company": label_company,
             "location": loc,
-            "source": "Followed Company Portal (Lever)",
+            "source": "Company Portal (Lever)",
             "source_url": job_url,
             "snippet": snippet,
             "contact_email": (extract_public_emails(snippet) or [""])[0],
+            "posted_at": posted_at,
+            "posted_ts": posted_ts,
+            "freshness_label": fresh_label,
         })
-        if len(results) >= limit:
-            break
-    return results
+    results.sort(key=lambda r: r.get("posted_ts", 0.0), reverse=True)
+    return results[:limit]
+
+
+def fetch_remotive_jobs(role_filter: str = "", limit: int = 8) -> List[Dict[str, Any]]:
+    """Fetch public remote job postings from Remotive's zero-key API, newest first."""
+    qs = urllib.parse.urlencode({"limit": 40, **({"search": role_filter.strip()} if role_filter.strip() and role_filter.strip().lower() not in _GENERIC_ROLES else {})})
+    url = f"https://remotive.com/api/remote-jobs?{qs}"
+    req = urllib.request.Request(url, headers={"User-Agent": "NeuralAIOS/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            if resp.status != 200:
+                return []
+            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception:
+        return []
+    results: List[Dict[str, Any]] = []
+    for item in payload.get("jobs") or []:
+        title = str(item.get("title") or "").strip()
+        company = str(item.get("company_name") or "Remote Company").strip()
+        loc = str(item.get("candidate_required_location") or "Worldwide / Remote").strip()
+        job_url = sanitize_http_url(str(item.get("url") or ""))
+        desc = re.sub(r"<[^>]+>", " ", str(item.get("description") or ""))
+        snippet = re.sub(r"\s+", " ", desc).strip()[:360]
+        if not title or not _matches_role(f"{title} {snippet}", role_filter):
+            continue
+        fresh_label, posted_ts, posted_at = _format_freshness(item.get("publication_date"))
+        results.append({
+            "title": title[:160],
+            "company": company[:80],
+            "location": loc[:80],
+            "source": "Public API (Remotive)",
+            "source_url": job_url,
+            "snippet": snippet,
+            "contact_email": (extract_public_emails(snippet) or [""])[0],
+            "posted_at": posted_at,
+            "posted_ts": posted_ts,
+            "freshness_label": fresh_label,
+        })
+    results.sort(key=lambda r: r.get("posted_ts", 0.0), reverse=True)
+    return results[:limit]
+
+
+def fetch_arbeitnow_jobs(role_filter: str = "", limit: int = 8) -> List[Dict[str, Any]]:
+    """Fetch public tech/remote job postings from Arbeitnow's zero-key API, newest first."""
+    url = "https://www.arbeitnow.com/api/job-board-api"
+    req = urllib.request.Request(url, headers={"User-Agent": "NeuralAIOS/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            if resp.status != 200:
+                return []
+            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception:
+        return []
+    results: List[Dict[str, Any]] = []
+    for item in payload.get("data") or []:
+        title = str(item.get("title") or "").strip()
+        company = str(item.get("company_name") or "Hiring Company").strip()
+        loc = str(item.get("location") or ("Remote" if item.get("remote") else "Global")).strip()
+        job_url = sanitize_http_url(str(item.get("url") or ""))
+        desc = re.sub(r"<[^>]+>", " ", str(item.get("description") or ""))
+        snippet = re.sub(r"\s+", " ", desc).strip()[:360]
+        if not title or not _matches_role(f"{title} {snippet}", role_filter):
+            continue
+        fresh_label, posted_ts, posted_at = _format_freshness(item.get("created_at"))
+        results.append({
+            "title": title[:160],
+            "company": company[:80],
+            "location": loc[:80],
+            "source": "Public API (Arbeitnow)",
+            "source_url": job_url,
+            "snippet": snippet,
+            "contact_email": (extract_public_emails(snippet) or [""])[0],
+            "posted_at": posted_at,
+            "posted_ts": posted_ts,
+            "freshness_label": fresh_label,
+        })
+    results.sort(key=lambda r: r.get("posted_ts", 0.0), reverse=True)
+    return results[:limit]
 
 
 def _default_ats_fetcher(slug: str, role_filter: str = "", limit: int = 8) -> List[Dict[str, Any]]:
@@ -403,3 +552,207 @@ def find_company_referrers(
 
     leads.sort(key=lambda item: (item["priority"], not item["email_verified_publicly"]))
     return leads[:max_results]
+
+
+_DEFAULT_PUBLIC_BOARDS: Tuple[Dict[str, str], ...] = (
+    {"company": "Groww", "provider": "greenhouse", "slug": "groww"},
+    {"company": "Razorpay", "provider": "greenhouse", "slug": "razorpaysoftwareprivatelimited"},
+    {"company": "Postman", "provider": "greenhouse", "slug": "postman"},
+    {"company": "BrowserStack", "provider": "greenhouse", "slug": "browserstack"},
+    {"company": "PhonePe", "provider": "greenhouse", "slug": "phonepe"},
+    {"company": "Swiggy", "provider": "greenhouse", "slug": "swiggy"},
+    {"company": "Stripe", "provider": "greenhouse", "slug": "stripe"},
+    {"company": "Meesho", "provider": "lever", "slug": "meesho"},
+)
+
+
+def run_public_job_hunt(
+    target_role: str = "Software Engineer",
+    target_location: str = "India & Worldwide / Remote",
+    india_priority: bool = True,
+    candidate_name: str = "Candidate",
+    candidate_email: str = "",
+    skills: Sequence[str] = (),
+    college: str = "",
+    resume_text: str = "",
+    work_authorization: str = "Open to India, remote, or visa-sponsored roles",
+    availability: str = "Immediate",
+    boards: Sequence[Dict[str, Any]] = (),
+    include_public_apis: bool = True,
+    include_referrers: bool = True,
+    max_results: int = 8,
+    seed_jobs: Sequence[Dict[str, Any]] = (),
+) -> Dict[str, Any]:
+    """Stateless live ATS + public feed discovery, freshness ranking, referrer pairing, and email prep."""
+    role_clean = (target_role or "Software Engineer").strip()
+    loc_clean = (target_location or "India & Worldwide / Remote").strip()
+    evidence = parse_resume_evidence(resume_text, skills=skills, college_hint=college)
+    candidate = {
+        "candidate_name": candidate_name or "Candidate",
+        "candidate_email": candidate_email,
+        "target_role": role_clean,
+        "target_location": loc_clean,
+        "india_priority": india_priority,
+        "skills": list(evidence.get("skills") or skills or []),
+        "college": evidence.get("college") or college,
+        "work_authorization": work_authorization,
+        "availability": availability,
+    }
+
+    raw_jobs: List[Dict[str, Any]] = []
+    sources_scanned: List[str] = []
+
+    if seed_jobs:
+        raw_jobs.extend(dict(j) for j in seed_jobs if isinstance(j, dict))
+        sources_scanned.append("Provided Seed Roles")
+    else:
+        board_list = [b for b in (boards or _DEFAULT_PUBLIC_BOARDS) if _SAFE_SLUG_RE.match(str(b.get("slug") or ""))][:10]
+
+        def _fetch_board(b: Dict[str, Any]) -> Tuple[str, List[Dict[str, Any]]]:
+            prov = str(b.get("provider") or "greenhouse").lower()
+            slug = str(b.get("slug") or "")
+            comp = str(b.get("company") or slug)
+            if prov == "lever":
+                return f"{comp} (Lever)", fetch_lever_jobs(slug, role_filter=role_clean, limit=4, company_name=comp)
+            return f"{comp} (Greenhouse)", fetch_greenhouse_jobs(slug, role_filter=role_clean, limit=4, company_name=comp)
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            futs = [pool.submit(_fetch_board, b) for b in board_list]
+            api_futs = []
+            if include_public_apis:
+                api_futs.append(("Remotive", pool.submit(fetch_remotive_jobs, role_clean, 6)))
+                api_futs.append(("Arbeitnow", pool.submit(fetch_arbeitnow_jobs, role_clean, 6)))
+            for f in futs:
+                try:
+                    label, found = f.result(timeout=6)
+                    sources_scanned.append(label)
+                    raw_jobs.extend(found)
+                except Exception:
+                    continue
+            for label, f in api_futs:
+                try:
+                    found = f.result(timeout=6)
+                    sources_scanned.append(label)
+                    raw_jobs.extend(found)
+                except Exception:
+                    continue
+
+    deduped: List[Dict[str, Any]] = []
+    seen_urls = set()
+    seen_pairs = set()
+    for item in raw_jobs:
+        title = str(item.get("title") or "").strip()
+        company = str(item.get("company") or "Hiring Team").strip()
+        snippet = str(item.get("snippet") or "").strip()
+        url = sanitize_http_url(str(item.get("source_url") or ""))
+        flagged, _ = is_scam_or_spam(title, company, snippet, url)
+        if flagged:
+            continue
+        pair = (title.lower(), company.lower())
+        if (url and url.lower() in seen_urls) or pair in seen_pairs:
+            continue
+        if url:
+            seen_urls.add(url.lower())
+        seen_pairs.add(pair)
+
+        fresh_label, posted_ts, posted_at = (
+            (item.get("freshness_label"), float(item.get("posted_ts") or 0.0), str(item.get("posted_at") or ""))
+            if item.get("freshness_label") and item.get("posted_ts")
+            else _format_freshness(item.get("posted_at"))
+        )
+        scored = score_opportunity(
+            {
+                **item,
+                "source_url": url,
+                "freshness_label": fresh_label,
+                "posted_ts": posted_ts,
+                "posted_at": posted_at,
+            },
+            candidate,
+            evidence,
+        )
+        freshness_bonus = 6 if (posted_ts and "Fresh" in str(fresh_label)) else 0
+        scored["_rank"] = (freshness_bonus + scored["match_score"], posted_ts)
+        deduped.append(scored)
+
+    deduped.sort(key=lambda j: j.get("_rank", (0, 0.0)), reverse=True)
+    shortlisted = deduped[: max(1, min(int(max_results or 8), 15))]
+
+    referrers_by_company: Dict[str, List[Dict[str, Any]]] = {}
+    unique_companies = []
+    for job in shortlisted:
+        c = job["company"]
+        if c not in unique_companies:
+            unique_companies.append(c)
+
+    if include_referrers and unique_companies:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            ref_futs = {
+                comp: pool.submit(find_company_referrers, comp, role_clean, candidate.get("college") or "", 3)
+                for comp in unique_companies[:5]
+            }
+            for comp, fut in ref_futs.items():
+                try:
+                    referrers_by_company[comp] = fut.result(timeout=5)
+                except Exception:
+                    referrers_by_company[comp] = []
+
+    prepared_jobs: List[Dict[str, Any]] = []
+    for job in shortlisted:
+        job.pop("_rank", None)
+        comp = job["company"]
+        leads = list(referrers_by_company.get(comp) or [])
+        if not leads:
+            alumni_part = f' "{candidate["college"]}"' if candidate.get("college") else ""
+            search_q = f'site:linkedin.com/in "{comp}"{alumni_part} ("{job["title"]}" OR "Engineering Manager" OR "Team Lead") -recruiter -HR'
+            leads = [
+                {
+                    "company": comp,
+                    "name": f"{comp} Insider / Hiring Lead",
+                    "role": f"Employee at {comp}",
+                    "email": "",
+                    "email_verified_publicly": False,
+                    "outreach_channel": "linkedin_note",
+                    "profile_or_post_url": "https://www.linkedin.com/search/results/people/?keywords=" + urllib.parse.quote(f"{comp} {job['title']}"),
+                    "reason": "Direct team/referral outreach",
+                    "linkedin_query": search_q,
+                }
+            ]
+        ref_drafts = [build_tailored_referral_message(job, lead, candidate, evidence) for lead in leads]
+        app_email = build_tailored_application_email(job, candidate, evidence)
+        seed_id = hashlib.sha1(f"{job.get('source_url','')}|{comp}|{job['title']}".encode("utf-8")).hexdigest()[:12]
+        prepared_jobs.append(
+            {
+                "id": f"hunt-{seed_id}",
+                "title": job["title"],
+                "company": comp,
+                "location": job.get("location") or loc_clean,
+                "source": job.get("source") or "Direct ATS",
+                "source_url": job.get("source_url") or "",
+                "contact_email": job.get("contact_email") or "",
+                "status": "ready_to_send",
+                "match_score": job["match_score"],
+                "eligibility": job["eligibility"],
+                "matched_skills": job["matched_skills"],
+                "freshness_label": job.get("freshness_label") or "Direct ATS",
+                "posted_at": job.get("posted_at") or "",
+                "notes": " · ".join(job.get("reasons") or []) + (f" | {job['snippet'][:220]}" if job.get("snippet") else ""),
+                "details": {
+                    "source": job.get("source") or "Direct ATS",
+                    "freshness_label": job.get("freshness_label") or "Direct ATS",
+                    "posted_at": job.get("posted_at") or "",
+                    "matched_skills": job["matched_skills"],
+                    "application_email": app_email,
+                    "referral_leads": leads,
+                    "referral_draft": ref_drafts[0] if ref_drafts else None,
+                    "referral_drafts": ref_drafts,
+                },
+            }
+        )
+
+    return {
+        "jobs": prepared_jobs,
+        "total_discovered": len(deduped),
+        "sources_scanned": sources_scanned,
+        "evidence": evidence,
+    }

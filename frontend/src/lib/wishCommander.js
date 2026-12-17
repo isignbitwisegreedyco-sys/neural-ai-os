@@ -506,7 +506,7 @@ export async function executeWishCommand(wishText, context) {
       detail: "Warm 3-line referral templates & LinkedIn insider queries ready.",
     });
     return {
-      summary: `Activated your ${enabledCount} company boards and Radar pipeline for ${context.profile?.target_role || "your role"}. If your FastAPI backend is running, live ATS discovery will also run automatically; in browser-only mode, click any Radar portal or paste any post to build instant Apply + Referral drafts.`,
+      summary: `Activated your ${enabledCount} company boards and Radar pipeline for ${context.profile?.target_role || "your role"}. Running live ATS & public feed discovery now — you can also click any Radar portal or paste any post to add instant Apply + Referral drafts.`,
       trace,
       actions,
     };

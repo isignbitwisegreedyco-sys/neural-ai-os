@@ -53,6 +53,11 @@ export default function CommandCenterTab({
   pitchDeck,
   agentLogs = [],
   isBrowserMode = false,
+  panel: controlledPanel,
+  onChangePanel,
+  activeResumeName = "",
+  autoFillNotice = "",
+  onUploadResume,
   onAddBoard,
   onToggleBoard,
   onRemoveBoard,
@@ -74,7 +79,13 @@ export default function CommandCenterTab({
   const [wish, setWish] = useState("");
   const [runningWish, setRunningWish] = useState(false);
   const [lastResult, setLastResult] = useState(null);
-  const [panel, setPanel] = useState("radar");
+  const [localPanel, setLocalPanel] = useState("radar");
+  const panel = controlledPanel || localPanel;
+  const setPanel = (p) => {
+    setLocalPanel(p);
+    onChangePanel?.(p);
+  };
+  const [syncingBoards, setSyncingBoards] = useState(false);
 
   // Paste Post Parser state
   const [pastedText, setPastedText] = useState("");
@@ -132,8 +143,8 @@ export default function CommandCenterTab({
       if (res.actions?.exportBackup) onExportBackup?.();
       if (res.actions?.focusPanel) setPanel(res.actions.focusPanel);
       if (res.actions?.navigateTab) onNavigateTab?.(res.actions.navigateTab);
-      if (res.actions?.triggerJobHunt && !isBrowserMode) {
-        onTriggerJobHunt?.();
+      if (res.actions?.triggerJobHunt) {
+        await onTriggerJobHunt?.();
       }
     } finally {
       setRunningWish(false);
@@ -375,6 +386,9 @@ export default function CommandCenterTab({
           profile={profile}
           applicationVault={applicationVault}
           portalSessions={portalSessions}
+          activeResumeName={activeResumeName}
+          autoFillNotice={autoFillNotice}
+          onUploadResume={onUploadResume}
           onUpdateVault={onUpdateVault}
           onTogglePortalSession={onTogglePortalSession}
           onUpdateProfileFields={onUpdateProfileFields}
@@ -505,8 +519,26 @@ export default function CommandCenterTab({
                 Includes India &amp; Global tech boards (Groww, Meesho, CRED, Razorpay, Swiggy, PhonePe, Stripe, Figma, Databricks, Anthropic, Vercel, etc.). Add any Greenhouse or Lever company below.
               </p>
             </div>
-            <form
-              onSubmit={(e) => {
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={syncingBoards || enabledBoardsCount === 0}
+                onClick={async () => {
+                  if (!onTriggerJobHunt) return;
+                  setSyncingBoards(true);
+                  try {
+                    await onTriggerJobHunt();
+                    onNavigateTab?.("jobs");
+                  } finally {
+                    setSyncingBoards(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold"
+              >
+                {syncingBoards ? "Scanning Boards..." : "Run Live ATS Hunt Now"}
+              </button>
+              <form
+                onSubmit={(e) => {
                 e.preventDefault();
                 if (!newBoardCompany.trim()) return;
                 const slug = newBoardCompany.trim().toLowerCase().replace(/[^a-z0-9]+/g, "");
@@ -544,6 +576,7 @@ export default function CommandCenterTab({
                 <Plus className="h-3.5 w-3.5" /> Add Board
               </button>
             </form>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5">

@@ -142,3 +142,113 @@ export function extractSkillsFromText(text) {
     return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, "i").test(lower);
   });
 }
+
+const RESUME_SECTION_RE = /\b(resume|curriculum\s+vitae|cv|summary|profile|experience|education|skills|projects|certifications|contact)\b/i;
+
+export function extractProfileFieldsFromText(text) {
+  const raw = (text || "").trim();
+  const skills = extractSkillsFromText(raw);
+  if (!raw) {
+    return {
+      candidate_name: "",
+      candidate_email: "",
+      phone: "",
+      linkedin_url: "",
+      github_url: "",
+      portfolio_url: "",
+      college: "",
+      degree: "",
+      graduation_year: "",
+      years_experience: "",
+      skills: [],
+      cover_pitch: "",
+    };
+  }
+
+  let candidate_email = "";
+  const emailMatches = raw.match(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,12}\b/g) || [];
+  for (const em of emailMatches) {
+    const lower = em.toLowerCase();
+    if (
+      lower.startsWith("noreply@") ||
+      lower.startsWith("no-reply@") ||
+      /\.(png|jpg|jpeg|gif|svg|webp|css|js)$/.test(lower)
+    ) {
+      continue;
+    }
+    candidate_email = em;
+    break;
+  }
+  const emailDomain = candidate_email ? candidate_email.split("@")[1].toLowerCase() : "";
+
+  let candidate_name = "";
+  const lines = raw.split(/\r?\n/).slice(0, 8);
+  for (const line of lines) {
+    const clean = line.replace(/\s+/g, " ").trim().replace(/^[-|•·,: ]+|[-|•·,: ]+$/g, "");
+    if (!clean || clean.length > 60 || clean.includes("@") || clean.toLowerCase().includes("http")) continue;
+    if (/\d/.test(clean) || RESUME_SECTION_RE.test(clean)) continue;
+    const parts = clean.split(/\s+/);
+    if (parts.length >= 2 && parts.length <= 5 && parts.every((w) => /^[A-Za-z.'-]+$/.test(w))) {
+      candidate_name = parts.join(" ");
+      break;
+    }
+  }
+
+  let phone = "";
+  const phoneMatches = raw.match(/(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3,5}\)?[\s.-]?)?\d{3,5}[\s.-]?\d{4,5}/g) || [];
+  for (const p of phoneMatches) {
+    const digits = p.replace(/\D/g, "");
+    if (digits.length >= 10 && digits.length <= 14) {
+      phone = p.trim();
+      break;
+    }
+  }
+
+  let linkedin_url = "";
+  let github_url = "";
+  let portfolio_url = "";
+  const urlMatches = raw.match(/(?:https?:\/\/)?(?:www\.)?[A-Za-z0-9.-]+\.[A-Za-z]{2,10}(?:\/[^\s|,;)<>\]]*)?/g) || [];
+  for (const u of urlMatches) {
+    const cleanU = u.replace(/[.,;:)]+$/, "");
+    const lower = cleanU.toLowerCase();
+    if (emailDomain && (lower === emailDomain || lower.endsWith("." + emailDomain))) continue;
+    if (/\.(js|ts|py|css|png|jpg|pdf)$/.test(lower)) continue;
+    const full = /^https?:\/\//i.test(cleanU) ? cleanU : `https://${cleanU}`;
+    if (lower.includes("linkedin.com/") && !linkedin_url) linkedin_url = full;
+    else if (lower.includes("github.com/") && !github_url) github_url = full;
+    else if (!lower.includes("linkedin.com") && !lower.includes("github.com") && !portfolio_url) portfolio_url = full;
+  }
+
+  let college = "";
+  for (const line of raw.split(/\r?\n/)) {
+    const clean = line.replace(/\s+/g, " ").trim();
+    if (clean.length <= 120 && /\b(university|institute of technology|iit|nit|iiit|bits|college|school of)\b/i.test(clean)) {
+      college = clean.replace(/^(education|b\.?tech|m\.?tech|mca|bca|b\.?sc|mba|b\.?e\.?)\s*[:,-]?\s*/i, "").slice(0, 100);
+      break;
+    }
+  }
+
+  const degMatch = raw.match(/\b((?:B\.?\s*Tech|M\.?\s*Tech|B\.E|M\.E|MCA|BCA|MBA|BBA|B\.?\s*Sc|M\.?\s*Sc|Ph\.?\s*D|Bachelor(?:'s)?|Master(?:'s)?)\b\.?(?:\s+(?:in|of))?[^,\n|]{0,45})/i);
+  const degree = degMatch ? degMatch[1].replace(/\s+/g, " ").trim().replace(/[ ,-|]+$/, "").slice(0, 80) : "";
+  const yearMatch = raw.match(/\b(199\d|20[0-3]\d)\b/);
+  const expMatch = raw.match(/\b(\d+(?:\.\d+)?)\+?\s*(?:years?|yrs?)\b/i);
+
+  const cover_pitch = skills.length
+    ? `Hands-on builder with ${skills.slice(0, 6).join(", ")}.`
+    : "";
+
+  return {
+    candidate_name,
+    candidate_email,
+    phone,
+    linkedin_url,
+    github_url,
+    portfolio_url,
+    college,
+    degree,
+    graduation_year: yearMatch ? yearMatch[1] : "",
+    years_experience: expMatch ? expMatch[1] : "",
+    skills,
+    cover_pitch,
+  };
+}

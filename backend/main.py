@@ -16,11 +16,12 @@ from pydantic import BaseModel, Field
 from agents import custom_plugins
 from agents.browser_agent import browse_webpage, fill_form_on_webpage, list_browser_sessions, web_search
 from agents.code_studio import list_workspace_files, run_python_sandbox
-from agents.discovery_sources import find_company_referrers
+from agents.discovery_sources import find_company_referrers, run_public_job_hunt
 from agents.email_sender import send_ready_email
 from agents.resume_matcher import (
     build_tailored_application_email,
     build_tailored_referral_message,
+    extract_structured_profile_from_resume,
     parse_resume_evidence,
 )
 from agents.skills_engine import (
@@ -1307,6 +1308,72 @@ def create_job(payload: JobCreateRequest) -> Dict[str, Any]:
         source=payload.source,
         sponsorship_note=payload.sponsorship_note,
         notes=payload.notes,
+    )
+
+
+class PublicJobHuntRequest(BaseModel):
+    target_role: str = Field(default="Software Engineer", min_length=1, max_length=160)
+    target_location: str = Field(default="India & Worldwide / Remote", min_length=1, max_length=160)
+    india_priority: bool = True
+    candidate_name: str = Field(default="Candidate", max_length=160)
+    candidate_email: str = Field(default="", max_length=200)
+    skills: List[str] = Field(default_factory=list)
+    college: str = Field(default="", max_length=160)
+    resume_text: str = Field(default="", max_length=20000)
+    work_authorization: str = Field(default="Open to India, remote, or visa-sponsored roles", max_length=200)
+    availability: str = Field(default="Immediate", max_length=120)
+    boards: List[Dict[str, Any]] = Field(default_factory=list)
+    include_public_apis: bool = True
+    include_referrers: bool = True
+    max_results: int = Field(default=8, ge=1, le=15)
+    seed_jobs: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+@app.post("/api/jobs/parse-resume")
+async def parse_uploaded_resume_stateless(file: UploadFile = File(...)) -> Dict[str, Any]:
+    """Extract PDF/DOCX/TXT resume text and structured autofill fields in memory without server storage."""
+    content = await file.read(10 * 1024 * 1024 + 1)
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded resume file is empty.")
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Resume exceeds the 10 MB limit.")
+    filename = file.filename or "resume.txt"
+    extracted = _extract_uploaded_text(filename, content).strip()
+    if not extracted:
+        raise HTTPException(
+            status_code=400,
+            detail="Could not extract readable text from this file. Please upload a PDF, DOCX, or TXT resume.",
+        )
+    parsed = extract_structured_profile_from_resume(extracted)
+    return {
+        "filename": filename,
+        "extracted_text": extracted,
+        "parsed": parsed,
+    }
+
+
+@app.post("/api/jobs/public-hunt")
+async def public_job_hunt_stateless(payload: PublicJobHuntRequest) -> Dict[str, Any]:
+    """Live stateless ATS + public API job discovery with freshness sorting and tailored Apply + Referral prep."""
+    from starlette.concurrency import run_in_threadpool
+
+    return await run_in_threadpool(
+        run_public_job_hunt,
+        target_role=payload.target_role,
+        target_location=payload.target_location,
+        india_priority=payload.india_priority,
+        candidate_name=payload.candidate_name,
+        candidate_email=payload.candidate_email,
+        skills=payload.skills,
+        college=payload.college,
+        resume_text=payload.resume_text,
+        work_authorization=payload.work_authorization,
+        availability=payload.availability,
+        boards=payload.boards[:10],
+        include_public_apis=payload.include_public_apis,
+        include_referrers=payload.include_referrers,
+        max_results=payload.max_results,
+        seed_jobs=payload.seed_jobs,
     )
 
 

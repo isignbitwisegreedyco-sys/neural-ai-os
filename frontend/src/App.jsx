@@ -12,6 +12,7 @@ import {
 import {
   exportWorkspaceJson,
   extractBrowserFileText,
+  extractProfileFieldsFromText,
   extractSkillsFromText,
   loadBrowserState,
   saveBrowserState,
@@ -512,13 +513,6 @@ export default function App() {
 
   // Durable India-Priority + Global Job & Referral Hunter execution
   const handleRunGlobalJobHunter = async () => {
-    if (user?.authProvider === "browser") {
-      const enabledCount = (browserState.companyBoards || []).filter((b) => b.enabled).length;
-      setJobNotice(
-        `Browser Mode active: ${enabledCount} company boards & 8 Radar portals are armed. Click any Radar portal or paste a hiring post in Command OS to build instant Apply + Referral drafts (connect the FastAPI backend for live ATS scraping).`
-      );
-      return { status: "browser_ready", enabled_boards: enabledCount };
-    }
     const skillsList = (profileForm.skills_summary || "")
       .split(",")
       .map((s) => s.trim())
@@ -538,6 +532,124 @@ export default function App() {
       candidate_email: profileForm.candidate_email || user?.email || "",
       skills: skillsList,
     };
+
+    if (user?.authProvider === "browser") {
+      const enabledBoards = (browserState.companyBoards || [])
+        .filter((b) => b.enabled)
+        .map((b) => ({
+          company: b.company,
+          provider: b.provider,
+          slug: b.slug,
+          region: b.region,
+        }));
+
+      setActiveRunSnapshot({
+        run: {
+          id: `hunt-${Date.now().toString(36)}`,
+          status: "running",
+          objective: `Live ATS + Public Feed Hunt for ${payload.target_role}`,
+        },
+        steps: [
+          { step_key: "ats_company_boards", status: "running" },
+          { step_key: "public_job_feeds", status: "running" },
+          { step_key: "referrers_and_drafts", status: "pending" },
+        ],
+        progress_percent: 35,
+      });
+
+      try {
+        const res = await apiFetch("/api/jobs/public-hunt", {
+          method: "POST",
+          body: JSON.stringify({
+            ...payload,
+            resume_text: profileForm.resume_text || browserState.profile?.resume_text || "",
+            boards: enabledBoards,
+            include_public_feeds: true,
+            max_jobs: 24,
+          }),
+        });
+
+        const incoming = (res.jobs || []).map((j) => {
+          const refDrafts = Array.isArray(j.referral_drafts) ? j.referral_drafts : [];
+          return {
+            id: j.id || `job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            title: j.title,
+            company: j.company,
+            location: j.location || "India / Remote",
+            source: j.source || "ATS Portal",
+            source_url: j.source_url || "",
+            status: "ready_to_send",
+            match_score: j.match_score || 80,
+            matched_skills: Array.isArray(j.matched_skills) ? j.matched_skills : [],
+            posted_at: j.posted_at || "",
+            posted_ts: Number(j.posted_ts || 0),
+            freshness_label: j.freshness_label || "",
+            notes: j.snippet || "",
+            created_at: new Date().toISOString(),
+            details: {
+              source: j.source || "ATS Portal",
+              matched_skills: Array.isArray(j.matched_skills) ? j.matched_skills : [],
+              reasons: Array.isArray(j.reasons) ? j.reasons : [],
+              posted_at: j.posted_at || "",
+              posted_ts: Number(j.posted_ts || 0),
+              freshness_label: j.freshness_label || "",
+              india_match: Boolean(j.india_match),
+              application_email: j.application_email || null,
+              referral_leads: Array.isArray(j.referral_leads) ? j.referral_leads : [],
+              referral_drafts: refDrafts,
+              referral_draft: refDrafts[0] || null,
+            },
+          };
+        });
+
+        const existingJobs = browserState.jobs || [];
+        const incomingKeys = new Set(
+          incoming.map((j) => (j.source_url || `${j.title}::${j.company}`).toLowerCase())
+        );
+        const keptOld = existingJobs.filter(
+          (j) => !incomingKeys.has((j.source_url || `${j.title}::${j.company}`).toLowerCase())
+        );
+        const mergedJobs = [...incoming, ...keptOld];
+
+        const next = {
+          ...browserState,
+          profile: { ...browserState.profile, ...profileForm },
+          jobs: mergedJobs,
+        };
+        setBrowserState(next);
+        syncFromBrowserState(next);
+
+        setActiveRunSnapshot({
+          run: {
+            id: `hunt-${Date.now().toString(36)}`,
+            status: "waiting_approval",
+            objective: `Live ATS + Public Feed Hunt (${incoming.length} roles queued)`,
+          },
+          steps: [
+            { step_key: "ats_company_boards", status: "succeeded" },
+            { step_key: "public_job_feeds", status: "succeeded" },
+            { step_key: "referrers_and_drafts", status: "waiting_approval" },
+          ],
+          progress_percent: 100,
+        });
+
+        const sourceList = (res.sources_scanned || []).slice(0, 5).join(", ");
+        setJobNotice(
+          incoming.length > 0
+            ? `Discovered ${incoming.length} live opening(s)${sourceList ? ` from ${sourceList}` : ""} — Apply + Referral drafts queued in Ready to send.`
+            : "No matching roles returned by selected boards right now. Try broadening your Target Role or enabling more boards in Command OS."
+        );
+        return res;
+      } catch (err) {
+        setActiveRunSnapshot({
+          run: { id: "hunt-err", status: "failed", objective: "Live job hunt failed" },
+          steps: [{ step_key: "ats_company_boards", status: "failed" }],
+          progress_percent: 100,
+        });
+        setJobNotice(err?.message || "Live job search failed. Please retry in a moment.");
+        throw err;
+      }
+    }
 
     if (user?.authProvider === "supabase") {
       const snapshot = await apiFetch("/api/jobs/execute", {
@@ -1059,7 +1171,8 @@ export default function App() {
       if (user?.authProvider === "browser") {
         openMailtoDraft(payload.to_email || "", payload.subject || "", payload.body || "");
         if (payload.job_id) {
-          await handleJobStatus(payload.job_id, "applied");
+          const nextStatus = payload.kind === "referral" ? "referral_sent" : "applied";
+          await handleJobStatus(payload.job_id, nextStatus);
         }
         setJobNotice("Opened your email client with the tailored draft (review & press Send).");
         return { sent: false, status: "mailto_opened" };
@@ -1133,52 +1246,173 @@ export default function App() {
   const handleFileUpload = async (file, markResume, target = "files") => {
     if (!file) return;
     try {
+      const parseViaBackendOrBrowser = async () => {
+        try {
+          const pfd = new FormData();
+          pfd.append("file", file);
+          const parsedRes = await apiFetch("/api/jobs/parse-resume", { method: "POST", body: pfd });
+          return {
+            extracted: parsedRes.extracted_text || "",
+            parsed: parsedRes.parsed || {},
+            usedBackend: true,
+          };
+        } catch {
+          const extracted = await extractBrowserFileText(file);
+          return {
+            extracted,
+            parsed: extractProfileFieldsFromText(extracted),
+            usedBackend: false,
+          };
+        }
+      };
+
+      const mergeResumeFields = (prevState, parsed, extracted, fileName) => {
+        const currentProfile = prevState.profile || {};
+        const currentVault = prevState.applicationVault || {};
+        const existingSkills = (currentProfile.skills_summary || "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const parsedSkills = Array.isArray(parsed.skills) && parsed.skills.length
+          ? parsed.skills
+          : extractSkillsFromText(extracted);
+        const mergedSkills = Array.from(new Set([...existingSkills, ...parsedSkills])).join(", ");
+
+        const nextProfile = {
+          ...currentProfile,
+          resume_filename: fileName,
+          resume_text: extracted,
+          skills_summary: mergedSkills || currentProfile.skills_summary || "",
+          candidate_name:
+            !currentProfile.candidate_name || currentProfile.candidate_name === "Guest Builder"
+              ? parsed.candidate_name || currentProfile.candidate_name
+              : currentProfile.candidate_name,
+          candidate_email: currentProfile.candidate_email || parsed.candidate_email || "",
+          college: currentProfile.college || parsed.college || "",
+        };
+
+        const vaultKeys = [
+          "phone",
+          "linkedin_url",
+          "github_url",
+          "portfolio_url",
+          "degree",
+          "graduation_year",
+          "years_experience",
+          "cover_pitch",
+        ];
+        const nextVault = { ...currentVault };
+        let autoFilledCount = 0;
+        for (const k of vaultKeys) {
+          if (!nextVault[k] && parsed[k]) {
+            nextVault[k] = parsed[k];
+            autoFilledCount += 1;
+          }
+        }
+        if (parsed.candidate_name && (!currentProfile.candidate_name || currentProfile.candidate_name === "Guest Builder")) {
+          autoFilledCount += 1;
+        }
+        if (parsed.candidate_email && !currentProfile.candidate_email) autoFilledCount += 1;
+        if (parsed.college && !currentProfile.college) autoFilledCount += 1;
+
+        return { nextProfile, nextVault, detectedSkills: parsedSkills, autoFilledCount };
+      };
+
       if (user?.authProvider === "browser") {
-        const extracted = await extractBrowserFileText(file);
-        const detectedSkills = extractSkillsFromText(extracted);
+        const { extracted, parsed } = await parseViaBackendOrBrowser();
         const doc = {
           id: `doc-${Date.now()}`,
           filename: file.name,
           doc_type: markResume ? "resume" : "context",
           is_resume: Boolean(markResume),
           size_bytes: file.size,
-          extracted_preview: extracted.slice(0, 400),
+          extracted_preview: (extracted || "").slice(0, 400),
           created_at: new Date().toISOString(),
         };
-        const existingSkills = (browserState.profile.skills_summary || "")
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean);
-        const mergedSkills = Array.from(new Set([...existingSkills, ...detectedSkills])).join(", ");
-        const next = {
-          ...browserState,
-          documents: [doc, ...(browserState.documents || [])],
-          profile: markResume
-            ? {
-                ...browserState.profile,
-                resume_filename: file.name,
-                resume_text: extracted,
-                skills_summary: mergedSkills || browserState.profile.skills_summary,
-              }
-            : browserState.profile,
-        };
-        setBrowserState(next);
-        syncFromBrowserState(next);
-        const msg = `Parsed '${file.name}' in browser${detectedSkills.length ? ` · auto-detected ${detectedSkills.length} skills` : ""}.`;
-        if (target === "chat") setChatNotice(msg);
-        else setFileNotice(msg);
+        if (markResume) {
+          const { nextProfile, nextVault, detectedSkills, autoFilledCount } = mergeResumeFields(
+            { ...browserState, profile: { ...browserState.profile, ...profileForm } },
+            parsed,
+            extracted,
+            file.name
+          );
+          const next = {
+            ...browserState,
+            documents: [doc, ...(browserState.documents || [])],
+            profile: nextProfile,
+            applicationVault: nextVault,
+          };
+          setBrowserState(next);
+          syncFromBrowserState(next);
+          const msg = `Parsed '${file.name}' (${detectedSkills.length} skills, ${autoFilledCount} Auto-Fill Vault field(s) populated).`;
+          if (target === "chat") setChatNotice(msg);
+          else if (target === "autofill") setJobNotice(msg);
+          else {
+            setFileNotice(msg);
+            setJobNotice(msg);
+          }
+        } else {
+          const next = { ...browserState, documents: [doc, ...(browserState.documents || [])] };
+          setBrowserState(next);
+          syncFromBrowserState(next);
+          const msg = `Parsed '${file.name}' in browser.`;
+          if (target === "chat") setChatNotice(msg);
+          else setFileNotice(msg);
+        }
         return;
       }
+
       const fd = new FormData();
       fd.append("file", file);
       fd.append("doc_type", markResume ? "resume" : "context");
       fd.append("is_resume", markResume ? "true" : "false");
       const endpoint = user?.authProvider === "supabase" ? "/api/cloud/files/upload" : "/api/files/upload";
       const res = await apiFetch(endpoint, { method: "POST", body: fd });
-      const msg = `Uploaded '${res.document.filename}'.`;
+      let msg = `Uploaded '${res.document.filename}'.`;
+      if (markResume) {
+        const { extracted, parsed } = await parseViaBackendOrBrowser();
+        const { nextProfile, nextVault, detectedSkills, autoFilledCount } = mergeResumeFields(
+          { ...browserState, profile: { ...browserState.profile, ...profileForm } },
+          parsed,
+          extracted || res.document?.extracted_text || res.document?.extracted_preview || "",
+          file.name
+        );
+        if (user?.authProvider === "supabase") {
+          try {
+            await apiFetch("/api/cloud/profile", {
+              method: "PUT",
+              body: JSON.stringify({
+                display_name: nextProfile.candidate_name || user?.name || "",
+                profile_json: {
+                  candidate_email: nextProfile.candidate_email || "",
+                  target_role: nextProfile.target_role || "Any Role",
+                  target_location: nextProfile.target_location || "India & Worldwide / Remote",
+                  india_priority: nextProfile.india_priority !== false,
+                  followed_companies: nextProfile.followed_companies || "",
+                  college: nextProfile.college || "",
+                  skills_summary: nextProfile.skills_summary || "",
+                  work_authorization: nextProfile.work_authorization || "",
+                  availability: nextProfile.availability || "Immediate",
+                },
+              }),
+            });
+          } catch {
+            // Non-fatal: still apply locally for this session
+          }
+        }
+        await loadAll();
+        setProfileForm((prev) => ({ ...prev, ...nextProfile }));
+        setBrowserState((prev) => ({ ...prev, profile: nextProfile, applicationVault: nextVault }));
+        msg = `Uploaded '${res.document.filename}' (${detectedSkills.length} skills, ${autoFilledCount} Auto-Fill Vault field(s) populated).`;
+      } else {
+        await loadAll();
+      }
       if (target === "chat") setChatNotice(msg);
-      else setFileNotice(msg);
-      await loadAll();
+      else if (target === "autofill") setJobNotice(msg);
+      else {
+        setFileNotice(msg);
+        if (markResume) setJobNotice(msg);
+      }
     } catch (err) {
       setApiError(err?.message || "File upload failed.");
     }

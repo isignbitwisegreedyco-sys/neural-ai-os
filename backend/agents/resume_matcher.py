@@ -341,3 +341,107 @@ def build_tailored_referral_message(
         "body": body,
         "requires_user_approval": True,
     }
+
+
+_SECTION_HEADING_RE = re.compile(
+    r"\b(resume|curriculum\s+vitae|cv|summary|profile|experience|education|skills|projects|certifications|contact)\b",
+    re.IGNORECASE,
+)
+_PHONE_RE = re.compile(r"(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3,5}\)?[\s.-]?)?\d{3,5}[\s.-]?\d{4,5}")
+_URL_RE = re.compile(r"(?:https?://)?(?:www\.)?[A-Za-z0-9.-]+\.[A-Za-z]{2,10}(?:/[^\s|,;)<>\]]*)?")
+_DEGREE_RE = re.compile(
+    r"\b((?:B\.?\s*Tech|M\.?\s*Tech|B\.E|M\.E|MCA|BCA|MBA|BBA|B\.?\s*Sc|M\.?\s*Sc|Ph\.?\s*D|Bachelor(?:'s)?|Master(?:'s)?)\b\.?(?:\s+(?:in|of))?[^,\n|]{0,45})",
+    re.IGNORECASE,
+)
+
+
+def extract_structured_profile_from_resume(resume_text: str) -> Dict[str, Any]:
+    """Extract clean contact links, education, experience, skills, and pitch from resume text."""
+    text = (resume_text or "").strip()
+    evidence = parse_resume_evidence(text)
+    emails: List[str] = []
+    for m in _EMAIL_RE.finditer(text):
+        email = m.group(1).strip().rstrip(".,;:)")
+        lower = email.lower()
+        domain = lower.split("@", 1)[-1]
+        if (
+            domain in {"sentry.io", "wixpress.com"}
+            or lower.startswith(_IGNORED_EMAIL_PREFIXES)
+            or lower.endswith(_IGNORED_EMAIL_SUFFIXES)
+        ):
+            continue
+        emails.append(email)
+        break
+    email_domains = {e.split("@", 1)[-1].lower() for e in emails}
+
+    candidate_name = ""
+    for line in text.splitlines()[:8]:
+        clean = " ".join(line.split()).strip(" -|•·,:")
+        if not clean or len(clean) > 60 or "@" in clean or "http" in clean.lower():
+            continue
+        if any(ch.isdigit() for ch in clean) or _SECTION_HEADING_RE.search(clean):
+            continue
+        words = [w for w in re.split(r"\s+", clean) if re.fullmatch(r"[A-Za-z.'-]+", w)]
+        if 2 <= len(words) <= 5 and len(words) == len(clean.split()):
+            candidate_name = " ".join(words)
+            break
+
+    phone = ""
+    for m in _PHONE_RE.finditer(text):
+        digits = re.sub(r"\D", "", m.group(0))
+        if 10 <= len(digits) <= 14:
+            phone = m.group(0).strip()
+            break
+
+    linkedin_url = ""
+    github_url = ""
+    portfolio_url = ""
+    for m in _URL_RE.finditer(text):
+        raw = m.group(0).rstrip(".,;:)")
+        if "@" in text[max(0, m.start() - 1) : m.start() + 1]:
+            continue
+        lower = raw.lower()
+        if any(lower == d or lower.endswith("." + d) for d in email_domains):
+            continue
+        if any(lower.endswith(ext) for ext in (".js", ".ts", ".py", ".css", ".png", ".jpg", ".pdf")):
+            continue
+        full_url = sanitize_http_url(raw if lower.startswith(("http://", "https://")) else f"https://{raw}")
+        if not full_url:
+            continue
+        if "linkedin.com/" in lower and not linkedin_url:
+            linkedin_url = full_url
+        elif "github.com/" in lower and not github_url:
+            github_url = full_url
+        elif "linkedin.com" not in lower and "github.com" not in lower and not portfolio_url:
+            portfolio_url = full_url
+
+    deg_match = _DEGREE_RE.search(text)
+    degree = re.sub(r"\s+", " ", deg_match.group(1)).strip(" ,-|")[:80] if deg_match else ""
+    year_match = re.search(r"\b(199\d|20[0-3]\d)\b", text)
+    graduation_year = year_match.group(1) if year_match else ""
+    exp_match = re.search(r"\b(\d+(?:\.\d+)?)\+?\s*(?:years?|yrs?)\b", text, re.IGNORECASE)
+    years_experience = exp_match.group(1) if exp_match else ""
+
+    skills = list(evidence.get("skills") or [])
+    highlights = list(evidence.get("highlights") or [])
+    pitch_parts = []
+    if skills:
+        pitch_parts.append(f"Hands-on builder with {', '.join(skills[:6])}.")
+    if highlights:
+        pitch_parts.append(highlights[0])
+
+    return {
+        "candidate_name": candidate_name,
+        "candidate_email": emails[0] if emails else "",
+        "phone": phone,
+        "linkedin_url": linkedin_url,
+        "github_url": github_url,
+        "portfolio_url": portfolio_url,
+        "college": evidence.get("college") or "",
+        "degree": degree,
+        "graduation_year": graduation_year,
+        "years_experience": years_experience,
+        "skills": skills,
+        "highlights": highlights,
+        "cover_pitch": " ".join(pitch_parts).strip(),
+    }
