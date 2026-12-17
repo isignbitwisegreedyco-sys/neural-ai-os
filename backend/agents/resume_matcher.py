@@ -396,12 +396,13 @@ def extract_structured_profile_from_resume(resume_text: str) -> Dict[str, Any]:
     linkedin_url = ""
     github_url = ""
     portfolio_url = ""
+    email_lowers = {e.lower() for e in emails}
     for m in _URL_RE.finditer(text):
         raw = m.group(0).rstrip(".,;:)")
-        if "@" in text[max(0, m.start() - 1) : m.start() + 1]:
+        if "@" in text[max(0, m.start() - 1) : min(len(text), m.end() + 1)]:
             continue
         lower = raw.lower()
-        if any(lower == d or lower.endswith("." + d) for d in email_domains):
+        if any(lower in full_em or lower == d or lower.endswith("." + d) for full_em in email_lowers for d in email_domains):
             continue
         if any(lower.endswith(ext) for ext in (".js", ".ts", ".py", ".css", ".png", ".jpg", ".pdf")):
             continue

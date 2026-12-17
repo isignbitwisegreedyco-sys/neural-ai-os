@@ -570,34 +570,42 @@ export default function App() {
         });
 
         const incoming = (res.jobs || []).map((j) => {
-          const refDrafts = Array.isArray(j.referral_drafts) ? j.referral_drafts : [];
+          const jd = j.details && typeof j.details === "object" ? j.details : {};
+          const refLeads = Array.isArray(jd.referral_leads || j.referral_leads)
+            ? (jd.referral_leads || j.referral_leads)
+            : [];
+          const refDrafts = Array.isArray(jd.referral_drafts || j.referral_drafts)
+            ? (jd.referral_drafts || j.referral_drafts)
+            : [];
+          const appEmail = jd.application_email || j.application_email || null;
+          const postedTs = Number(j.posted_ts || jd.posted_ts || 0);
           return {
             id: j.id || `job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             title: j.title,
             company: j.company,
             location: j.location || "India / Remote",
-            source: j.source || "ATS Portal",
+            source: j.source || jd.source || "ATS Portal",
             source_url: j.source_url || "",
             status: "ready_to_send",
             match_score: j.match_score || 80,
-            matched_skills: Array.isArray(j.matched_skills) ? j.matched_skills : [],
-            posted_at: j.posted_at || "",
-            posted_ts: Number(j.posted_ts || 0),
-            freshness_label: j.freshness_label || "",
-            notes: j.snippet || "",
+            matched_skills: Array.isArray(j.matched_skills || jd.matched_skills) ? (j.matched_skills || jd.matched_skills) : [],
+            posted_at: j.posted_at || jd.posted_at || "",
+            posted_ts: postedTs,
+            freshness_label: j.freshness_label || jd.freshness_label || "",
+            notes: j.notes || j.snippet || "",
             created_at: new Date().toISOString(),
             details: {
-              source: j.source || "ATS Portal",
-              matched_skills: Array.isArray(j.matched_skills) ? j.matched_skills : [],
-              reasons: Array.isArray(j.reasons) ? j.reasons : [],
-              posted_at: j.posted_at || "",
-              posted_ts: Number(j.posted_ts || 0),
-              freshness_label: j.freshness_label || "",
-              india_match: Boolean(j.india_match),
-              application_email: j.application_email || null,
-              referral_leads: Array.isArray(j.referral_leads) ? j.referral_leads : [],
+              source: j.source || jd.source || "ATS Portal",
+              matched_skills: Array.isArray(j.matched_skills || jd.matched_skills) ? (j.matched_skills || jd.matched_skills) : [],
+              reasons: Array.isArray(j.reasons || jd.reasons) ? (j.reasons || jd.reasons) : [],
+              posted_at: j.posted_at || jd.posted_at || "",
+              posted_ts: postedTs,
+              freshness_label: j.freshness_label || jd.freshness_label || "",
+              india_match: Boolean(j.india_match ?? jd.india_match),
+              application_email: appEmail,
+              referral_leads: refLeads,
               referral_drafts: refDrafts,
-              referral_draft: refDrafts[0] || null,
+              referral_draft: jd.referral_draft || j.referral_draft || refDrafts[0] || null,
             },
           };
         });

@@ -17,7 +17,7 @@ class PublicHuntAndResumeTests(unittest.TestCase):
 
         resume_text = """
 Ankush Kushwaha
-+91 9876543210 | ankush@example.org | Bengaluru, India
++91 9876543210 | ankush.sharma@example.org | Bengaluru, India
 https://linkedin.com/in/ankush-kushwaha | https://github.com/ankushdev | https://ankush.dev
 IIT Kanpur - B.Tech Computer Science, 2024
 Experience: 2 years building Python, FastAPI, React, TypeScript, and PostgreSQL APIs.
@@ -25,7 +25,7 @@ Built a distributed task orchestrator reducing latency by 45% across 10k daily r
 """
         parsed = extract_structured_profile_from_resume(resume_text)
         self.assertEqual(parsed["candidate_name"], "Ankush Kushwaha")
-        self.assertEqual(parsed["candidate_email"], "ankush@example.org")
+        self.assertEqual(parsed["candidate_email"], "ankush.sharma@example.org")
         self.assertIn("9876543210", parsed["phone"])
         self.assertEqual(parsed["linkedin_url"], "https://linkedin.com/in/ankush-kushwaha")
         self.assertEqual(parsed["github_url"], "https://github.com/ankushdev")
@@ -49,14 +49,14 @@ Built a distributed task orchestrator reducing latency by 45% across 10k daily r
                     "location": {"name": "Bengaluru, India"},
                     "absolute_url": "https://boards.greenhouse.io/acme/jobs/1",
                     "updated_at": stale_iso,
-                    "content": "Python backend service",
+                    "content": "&lt;div&gt;Python backend service&lt;/div&gt;",
                 },
                 {
                     "title": "Software Engineer (Fresh)",
                     "location": {"name": "Bengaluru, India"},
                     "absolute_url": "https://boards.greenhouse.io/acme/jobs/2",
                     "updated_at": fresh_iso,
-                    "content": "Python FastAPI service",
+                    "content": "&lt;p&gt;Python FastAPI service&lt;/p&gt;",
                 },
             ]
         }

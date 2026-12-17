@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import PortalAutofillPanel from "./PortalAutofillPanel";
 import {
   Bot,
@@ -104,6 +104,19 @@ export default function CommandCenterTab({
   const [presentMode, setPresentMode] = useState(false);
   const [slideIdx, setSlideIdx] = useState(0);
   const [copiedId, setCopiedId] = useState("");
+
+  useEffect(() => {
+    if (interviewSession?.company) {
+      setInterviewCompany(interviewSession.company);
+    }
+  }, [interviewSession?.company]);
+
+  useEffect(() => {
+    if (pitchDeck?.title && pitchDeck.title.includes(" × ")) {
+      const comp = pitchDeck.title.split(" × ")[1];
+      if (comp) setDeckCompany(comp);
+    }
+  }, [pitchDeck?.title]);
 
   const copyText = (id, text) => {
     navigator.clipboard?.writeText(text || "");

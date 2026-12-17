@@ -207,11 +207,15 @@ export function extractProfileFieldsFromText(text) {
   let linkedin_url = "";
   let github_url = "";
   let portfolio_url = "";
-  const urlMatches = raw.match(/(?:https?:\/\/)?(?:www\.)?[A-Za-z0-9.-]+\.[A-Za-z]{2,10}(?:\/[^\s|,;)<>\]]*)?/g) || [];
-  for (const u of urlMatches) {
-    const cleanU = u.replace(/[.,;:)]+$/, "");
+  const urlRe = /(?:https?:\/\/)?(?:www\.)?[A-Za-z0-9.-]+\.[A-Za-z]{2,10}(?:\/[^\s|,;)<>\]]*)?/g;
+  for (const m of raw.matchAll(urlRe)) {
+    const cleanU = m[0].replace(/[.,;:)]+$/, "");
+    const start = Math.max(0, (m.index ?? 0) - 1);
+    const end = Math.min(raw.length, (m.index ?? 0) + cleanU.length + 1);
+    if (raw.slice(start, end).includes("@")) continue;
     const lower = cleanU.toLowerCase();
     if (emailDomain && (lower === emailDomain || lower.endsWith("." + emailDomain))) continue;
+    if (candidate_email && candidate_email.toLowerCase().includes(lower)) continue;
     if (/\.(js|ts|py|css|png|jpg|pdf)$/.test(lower)) continue;
     const full = /^https?:\/\//i.test(cleanU) ? cleanU : `https://${cleanU}`;
     if (lower.includes("linkedin.com/") && !linkedin_url) linkedin_url = full;

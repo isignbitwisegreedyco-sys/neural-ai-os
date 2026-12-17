@@ -4,6 +4,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
+import html
 import json
 import re
 import urllib.parse
@@ -147,8 +148,9 @@ def fetch_greenhouse_jobs(company_slug: str, role_filter: str = "", limit: int =
         title = str(item.get("title") or "").strip()
         loc = str(((item.get("location") or {}).get("name")) or "Any location").strip()
         job_url = sanitize_http_url(str(item.get("absolute_url") or ""))
-        content = re.sub(r"<[^>]+>", " ", str(item.get("content") or ""))
-        snippet = re.sub(r"\s+", " ", content).strip()[:360]
+        unescaped = html.unescape(str(item.get("content") or ""))
+        content = re.sub(r"<[^>]+>", " ", unescaped)
+        snippet = html.unescape(re.sub(r"\s+", " ", content).strip())[:360]
         if not title or not _matches_role(f"{title} {snippet}", role_filter):
             continue
         fresh_label, posted_ts, posted_at = _format_freshness(
@@ -736,11 +738,13 @@ def run_public_job_hunt(
                 "matched_skills": job["matched_skills"],
                 "freshness_label": job.get("freshness_label") or "Direct ATS",
                 "posted_at": job.get("posted_at") or "",
+                "posted_ts": job.get("posted_ts") or 0,
                 "notes": " · ".join(job.get("reasons") or []) + (f" | {job['snippet'][:220]}" if job.get("snippet") else ""),
                 "details": {
                     "source": job.get("source") or "Direct ATS",
                     "freshness_label": job.get("freshness_label") or "Direct ATS",
                     "posted_at": job.get("posted_at") or "",
+                    "posted_ts": job.get("posted_ts") or 0,
                     "matched_skills": job["matched_skills"],
                     "application_email": app_email,
                     "referral_leads": leads,
