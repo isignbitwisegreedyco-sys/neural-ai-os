@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from agents import custom_plugins
 from agents.browser_agent import browse_webpage, fill_form_on_webpage, list_browser_sessions, web_search
-from agents.career_ai_agent import analyze_job_vs_resume, connect_organization_autopilot, inspect_public_url, run_career_ai_agent, score_resume_ats
+from agents.career_ai_agent import analyze_job_vs_resume, build_profile_from_resume, connect_organization_autopilot, inspect_public_url, run_career_ai_agent, score_resume_ats
 from agents.code_studio import list_workspace_files, run_python_sandbox
 from agents.discovery_sources import find_company_referrers, run_public_job_hunt
 from agents.email_sender import send_ready_email
@@ -1370,6 +1370,18 @@ class ScoreResumeRequest(BaseModel):
     groq_api_key: str = Field(default="", max_length=300)
 
 
+class BuildProfileFromResumeRequest(BaseModel):
+    resume_text: str = Field(default="", max_length=30000)
+    target_role: str = Field(default="", max_length=160)
+    target_location: str = Field(default="", max_length=160)
+    profile: Dict[str, Any] = Field(default_factory=dict)
+    available_jobs: List[Dict[str, Any]] = Field(default_factory=list)
+    boards: List[Dict[str, Any]] = Field(default_factory=list)
+    discover_live_jobs: bool = True
+    gemini_api_key: str = Field(default="", max_length=300)
+    groq_api_key: str = Field(default="", max_length=300)
+
+
 @app.post("/api/jobs/parse-resume")
 async def parse_uploaded_resume_stateless(file: UploadFile = File(...)) -> Dict[str, Any]:
     """Extract PDF/DOCX/TXT resume text and structured autofill fields in memory without server storage."""
@@ -1492,6 +1504,25 @@ async def score_resume_stateless(payload: ScoreResumeRequest) -> Dict[str, Any]:
         job_description=payload.job_description,
         job_url=payload.job_url,
         profile=payload.profile,
+        gemini_api_key=payload.gemini_api_key,
+        groq_api_key=payload.groq_api_key,
+    )
+
+
+@app.post("/api/ai/build-profile-from-resume")
+async def build_profile_from_resume_stateless(payload: BuildProfileFromResumeRequest) -> Dict[str, Any]:
+    """Build candidate profile + ATS-headed resume + matched available job pack from resume text."""
+    from starlette.concurrency import run_in_threadpool
+
+    return await run_in_threadpool(
+        build_profile_from_resume,
+        resume_text=payload.resume_text,
+        target_role=payload.target_role,
+        target_location=payload.target_location,
+        profile=payload.profile,
+        available_jobs=payload.available_jobs,
+        boards=payload.boards,
+        discover_live_jobs=payload.discover_live_jobs,
         gemini_api_key=payload.gemini_api_key,
         groq_api_key=payload.groq_api_key,
     )

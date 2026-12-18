@@ -204,9 +204,11 @@ export default function WorkspaceApp({
   onApplyBuiltResume,
   onUpdatePlugins,
   onTestBackendPlugins,
+  onBuildProfileFromResume,
+  onUploadAndBuild,
 }) {
   const [tab, setTab] = useState("command");
-  const [commandPanel, setCommandPanel] = useState(initialPortalBot ? "portals" : "connect");
+  const [commandPanel, setCommandPanel] = useState(initialPortalBot ? "portals" : "upload");
   const [allActionsOpen, setAllActionsOpen] = useState(false);
   const [botDockOpen, setBotDockOpen] = useState(Boolean(initialPortalBot));
   const [activePortalBot, setActivePortalBot] = useState(initialPortalBot || "hopin");
@@ -290,6 +292,10 @@ export default function WorkspaceApp({
         break;
       case "open-accounts":
         onOpenAuthModal?.();
+        break;
+      case "open-upload":
+        setTab("command");
+        setCommandPanel("upload");
         break;
       case "open-ats":
         setTab("command");
@@ -658,6 +664,11 @@ export default function WorkspaceApp({
             onApplyBuiltResume={onApplyBuiltResume}
             onUpdatePlugins={onUpdatePlugins}
             onTestBackendPlugins={onTestBackendPlugins}
+            messages={messages}
+            sendingChat={sending}
+            onBuildProfileFromResume={onBuildProfileFromResume}
+            onUploadAndBuild={onUploadAndBuild}
+            onSendChatCommand={(txt) => handleSend(txt)}
           />
         )}
 
@@ -915,7 +926,13 @@ export default function WorkspaceApp({
                   accept=".pdf,.docx,.txt,.md,.py,.js,.json,.csv"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
-                    if (f) handleFileUpload(f, f.name.toLowerCase().includes("resume"), "chat");
+                    if (f) {
+                      if (onUploadAndBuild && /\.(pdf|docx|txt|md)$/i.test(f.name)) {
+                        onUploadAndBuild(f, { discoverLiveJobs: true, fromChat: true });
+                      } else {
+                        handleFileUpload(f, f.name.toLowerCase().includes("resume"), "chat");
+                      }
+                    }
                     e.target.value = "";
                   }}
                 />
@@ -1741,6 +1758,7 @@ export default function WorkspaceApp({
         messages={messages}
         sending={sending}
         onSendMessage={(text, pMode) => handleSend(text, { portalMode: pMode })}
+        onUploadResumeInChat={(file) => onUploadAndBuild?.(file, { discoverLiveJobs: true, fromChat: true })}
         onOpenAllActions={() => setAllActionsOpen(true)}
         onOpenFullChat={() => setTab("chat")}
         providerLabel={

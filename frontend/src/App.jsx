@@ -639,6 +639,8 @@ export default function App() {
         let updatedDeck = browserState.pitchDeck;
         let traceEntries = [];
         let portalKit = null;
+        let updatedVault = browserState.applicationVault || {};
+        let updatedAtsDraft = browserState.atsBuilderDraft || null;
 
         try {
           const localIntent = await executeWishCommand(text, {
@@ -669,6 +671,25 @@ export default function App() {
           traceEntries = aiRes.tool_trace || localIntent.trace || [];
           traceText = traceEntries.map((t) => `[${t.agent}] ${t.summary || t.detail}`).join("\n");
           portalKit = aiRes.actions?.portal_kit || null;
+          const builtPack = aiRes.actions?.built_profile ? aiRes.actions : null;
+          if (builtPack) {
+            const bp = builtPack.built_profile || {};
+            updatedProfile = {
+              ...updatedProfile,
+              ...(bp.candidate_name && bp.candidate_name !== "Candidate" ? { candidate_name: bp.candidate_name } : {}),
+              ...(bp.candidate_email ? { candidate_email: bp.candidate_email } : {}),
+              ...(bp.target_role ? { target_role: bp.target_role } : {}),
+              ...(bp.target_location ? { target_location: bp.target_location } : {}),
+              ...(bp.skills_summary ? { skills_summary: bp.skills_summary } : {}),
+              ...(bp.college ? { college: bp.college } : {}),
+              ...(bp.resume_text ? { resume_text: bp.resume_text } : {}),
+            };
+            updatedVault = { ...updatedVault, ...(builtPack.application_vault || {}) };
+            if (builtPack.ats_builder_draft) {
+              updatedAtsDraft = builtPack.ats_builder_draft;
+            }
+            setProfileForm((prev) => ({ ...prev, ...updatedProfile }));
+          }
 
           if (Array.isArray(aiRes.actions?.add_jobs) && aiRes.actions.add_jobs.length > 0) {
             const incoming = normalizeAgentJobs(aiRes.actions.add_jobs);
@@ -703,6 +724,8 @@ export default function App() {
           jobs: mergedJobs,
           companyBoards: updatedBoards,
           profile: updatedProfile,
+          applicationVault: updatedVault,
+          atsBuilderDraft: updatedAtsDraft,
           interviewSession: updatedInterview,
           pitchDeck: updatedDeck,
           agentLogs: [
@@ -1663,13 +1686,17 @@ export default function App() {
           extracted_preview: (extracted || "").slice(0, 400),
           created_at: new Date().toISOString(),
         };
+        let nextProfile = { ...browserState.profile, ...profileForm };
+        let nextVault = { ...(browserState.applicationVault || {}) };
         if (markResume) {
-          const { nextProfile, nextVault, detectedSkills, autoFilledCount } = mergeResumeFields(
+          const merged = mergeResumeFields(
             { ...browserState, profile: { ...browserState.profile, ...profileForm } },
             parsed,
             extracted,
             file.name
           );
+          nextProfile = merged.nextProfile;
+          nextVault = merged.nextVault;
           const next = {
             ...browserState,
             documents: [doc, ...(browserState.documents || [])],
@@ -1678,7 +1705,7 @@ export default function App() {
           };
           setBrowserState(next);
           syncFromBrowserState(next);
-          const msg = `Parsed '${file.name}' (${detectedSkills.length} skills, ${autoFilledCount} Auto-Fill Vault field(s) populated).`;
+          const msg = `Parsed '${file.name}' (${merged.detectedSkills.length} skills, ${merged.autoFilledCount} Auto-Fill Vault field(s) populated).`;
           if (target === "chat") setChatNotice(msg);
           else if (target === "autofill") setJobNotice(msg);
           else {
@@ -1693,7 +1720,7 @@ export default function App() {
           if (target === "chat") setChatNotice(msg);
           else setFileNotice(msg);
         }
-        return;
+        return { extracted, parsed, filename: file.name, doc, nextProfile, nextVault };
       }
 
       const fd = new FormData();
@@ -1703,12 +1730,15 @@ export default function App() {
       const endpoint = user?.authProvider === "supabase" ? "/api/cloud/files/upload" : "/api/files/upload";
       const res = await apiFetch(endpoint, { method: "POST", body: fd });
       let msg = `Uploaded '${res.document.filename}'.`;
+      let parsedReturn = { extracted: "", parsed: {}, filename: file.name };
       if (markResume) {
         const { extracted, parsed } = await parseViaBackendOrBrowser();
+        const finalText = extracted || res.document?.extracted_text || res.document?.extracted_preview || "";
+        parsedReturn = { extracted: finalText, parsed, filename: file.name };
         const { nextProfile, nextVault, detectedSkills, autoFilledCount } = mergeResumeFields(
           { ...browserState, profile: { ...browserState.profile, ...profileForm } },
           parsed,
-          extracted || res.document?.extracted_text || res.document?.extracted_preview || "",
+          finalText,
           file.name
         );
         if (user?.authProvider === "supabase") {
@@ -1747,8 +1777,10 @@ export default function App() {
         setFileNotice(msg);
         if (markResume) setJobNotice(msg);
       }
+      return parsedReturn;
     } catch (err) {
       setApiError(err?.message || "File upload failed.");
+      return null;
     }
   };
 
@@ -2048,6 +2080,123 @@ export default function App() {
     return await apiFetch("/api/custom/ping");
   };
 
+  const handleBuildProfileFromResume = async (payload = {}) => {
+    const res = await apiFetch("/api/ai/build-profile-from-resume", {
+      method: "POST",
+      body: JSON.stringify({
+        resume_text: payload.resume_text ?? profileForm.resume_text ?? browserState.profile?.resume_text ?? "",
+        target_role: payload.target_role ?? profileForm.target_role ?? "",
+        target_location: payload.target_location ?? profileForm.target_location ?? "India & Worldwide / Remote",
+        profile: { ...browserState.profile, ...profileForm },
+        available_jobs: (jobData.jobs || browserState.jobs || []).slice(0, 15),
+        boards: (browserState.companyBoards || []).filter((b) => b.enabled),
+        discover_live_jobs: payload.discover_live_jobs !== false,
+        gemini_api_key: sessionGeminiKey,
+        groq_api_key: sessionGroqKey,
+      }),
+    });
+
+    const bp = res.built_profile || {};
+    const profilePatch = {
+      ...(bp.candidate_name && bp.candidate_name !== "Candidate" ? { candidate_name: bp.candidate_name } : {}),
+      ...(bp.candidate_email ? { candidate_email: bp.candidate_email } : {}),
+      ...(bp.target_role ? { target_role: bp.target_role } : {}),
+      ...(bp.target_location ? { target_location: bp.target_location } : {}),
+      ...(bp.skills_summary ? { skills_summary: bp.skills_summary } : {}),
+      ...(bp.college ? { college: bp.college } : {}),
+      ...(bp.resume_text ? { resume_text: bp.resume_text } : {}),
+      ...(payload.filename ? { resume_filename: payload.filename } : {}),
+    };
+    const baseDocs = browserState.documents || [];
+    const nextDocs = payload.uploadedDoc
+      ? [payload.uploadedDoc, ...baseDocs.filter((d) => d.id !== payload.uploadedDoc.id)]
+      : baseDocs;
+    const nextVault = {
+      ...(browserState.applicationVault || {}),
+      ...(payload.uploadedVault || {}),
+      ...(res.application_vault || {}),
+    };
+    const incomingJobs = normalizeAgentJobs(res.matched_jobs || []);
+    const existingJobs = browserState.jobs || [];
+    const keys = new Set(incomingJobs.map((j) => (j.source_url || `${j.title}::${j.company}`).toLowerCase()));
+    const mergedJobs = [...incomingJobs, ...existingJobs.filter((j) => !keys.has((j.source_url || `${j.title}::${j.company}`).toLowerCase()))];
+
+    let chatMsgs = browserState.messages || [];
+    if (payload.fromChat) {
+      const topList = incomingJobs
+        .slice(0, 4)
+        .map((j) => `• ${j.title} @ ${j.company} (${j.match_score || 70}% match)`)
+        .join("\n");
+      chatMsgs = [
+        ...chatMsgs,
+        {
+          id: `u-up-${Date.now()}`,
+          role: "user",
+          content: `Uploaded resume${payload.filename ? ` (${payload.filename})` : ""} — build my ATS profile & match available jobs`,
+          created_at: new Date().toISOString(),
+        },
+        {
+          id: `a-up-${Date.now() + 1}`,
+          role: "assistant",
+          agent_name: "Auto Profile & ATS Builder",
+          content:
+            `${res.summary}\n\n` +
+            `Structured ATS Headings: SUMMARY, SKILLS, EXPERIENCE (${(res.ats_builder_draft?.experience || []).length}), ` +
+            `PROJECTS (${(res.ats_builder_draft?.projects || []).length}), EDUCATION.\n\n` +
+            (topList ? `Top Matched Roles (Ready to Apply):\n${topList}\n\n` : "") +
+            `Ask me anything here — e.g. "Rewrite SUMMARY for Backend Engineer" or "Tailor my ATS headings to my #1 role".`,
+          created_at: new Date().toISOString(),
+        },
+      ];
+    }
+
+    const memEntry = {
+      id: `mem-build-${Date.now()}`,
+      category: "resume",
+      key_name: "Built ATS Profile & Job Match",
+      value: `${bp.candidate_name || "Candidate"} · ${bp.target_role || "Role"} · ATS ${res.ats_audit?.overall_score || 0}/100 (${incomingJobs.length} matched jobs)`,
+      updated_at: new Date().toISOString(),
+    };
+
+    const nextState = {
+      ...browserState,
+      documents: nextDocs,
+      profile: { ...(browserState.profile || {}), ...(payload.uploadedProfile || {}), ...profilePatch },
+      applicationVault: nextVault,
+      atsBuilderDraft: res.ats_builder_draft || browserState.atsBuilderDraft,
+      jobs: mergedJobs.length > 0 ? mergedJobs : existingJobs,
+      messages: chatMsgs,
+      memories: [memEntry, ...(browserState.memories || [])].slice(0, 40),
+    };
+    setProfileForm((prev) => ({ ...prev, ...(payload.uploadedProfile || {}), ...profilePatch }));
+    setBrowserState(nextState);
+    if (user?.authProvider === "browser") {
+      syncFromBrowserState(nextState);
+    }
+    setJobNotice(res.summary || "Built ATS Profile & Matched Jobs from Resume.");
+    if (payload.fromChat) {
+      setChatNotice(`Built ATS profile & matched ${incomingJobs.length} job(s) from your uploaded resume.`);
+    }
+    return res;
+  };
+
+  const handleUploadAndBuild = async (file, opts = {}) => {
+    if (!file) return null;
+    const uploaded = await handleFileUpload(file, true, opts.fromChat ? "chat" : "upload");
+    if (!uploaded?.extracted) return null;
+    return await handleBuildProfileFromResume({
+      resume_text: uploaded.extracted,
+      filename: uploaded.filename || file.name,
+      uploadedDoc: uploaded.doc || null,
+      uploadedProfile: uploaded.nextProfile || null,
+      uploadedVault: uploaded.nextVault || null,
+      target_role: opts.targetRole || "",
+      target_location: opts.targetLocation || "",
+      discover_live_jobs: opts.discoverLiveJobs !== false,
+      fromChat: Boolean(opts.fromChat),
+    });
+  };
+
   const modalWorkspaceStats = {
     jobsCount: (jobData.jobs || browserState.jobs || []).length,
     orgsCount: (browserState.connectedOrganizations || []).length,
@@ -2212,6 +2361,8 @@ export default function App() {
       onApplyBuiltResume={handleApplyBuiltResume}
       onUpdatePlugins={handleUpdatePlugins}
       onTestBackendPlugins={handleTestBackendPlugins}
+      onBuildProfileFromResume={handleBuildProfileFromResume}
+      onUploadAndBuild={handleUploadAndBuild}
       welcomeBanner={welcomeBanner}
       onDismissWelcomeBanner={() => setWelcomeBanner("")}
       onOpenAuthModal={() => setAuthModal("magic")}

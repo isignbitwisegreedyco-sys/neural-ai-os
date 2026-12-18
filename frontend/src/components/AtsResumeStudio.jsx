@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Award,
   Check,
@@ -135,20 +135,43 @@ export default function AtsResumeStudio({
   applicationVault = {},
   jobs = [],
   savedDraft = null,
+  preselectedJob = null,
   onSaveDraft,
   onScoreResume,
   onApplyBuiltResume,
   onUploadResume,
 }) {
   const [draft, setDraft] = useState(() => buildInitialDraft(profile, applicationVault, savedDraft));
-  const [jobDesc, setJobDesc] = useState("");
-  const [selectedJobId, setSelectedJobId] = useState("");
+  const [jobDesc, setJobDesc] = useState(
+    () => preselectedJob?.details?.jd_snippet || preselectedJob?.notes || ""
+  );
+  const [selectedJobId, setSelectedJobId] = useState(() => preselectedJob?.id || "");
   const [sourceMode, setSourceMode] = useState("builder"); // "builder" | "uploaded"
   const [audit, setAudit] = useState(null);
   const [scoring, setScoring] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [copiedId, setCopiedId] = useState("");
   const [savedNotice, setSavedNotice] = useState("");
+
+  useEffect(() => {
+    if (savedDraft && typeof savedDraft === "object") {
+      setDraft(savedDraft);
+    }
+  }, [savedDraft]);
+
+  useEffect(() => {
+    if (preselectedJob) {
+      setSelectedJobId(preselectedJob.id || "");
+      setJobDesc(
+        preselectedJob.details?.jd_snippet ||
+          preselectedJob.notes ||
+          `${preselectedJob.title || ""} at ${preselectedJob.company || ""}`
+      );
+      if (preselectedJob.title) {
+        setDraft((prev) => ({ ...prev, targetRole: preselectedJob.title }));
+      }
+    }
+  }, [preselectedJob]);
 
   const compiledText = useMemo(() => compileAtsResumeText(draft), [draft]);
   const textToScore =

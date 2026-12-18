@@ -24,6 +24,7 @@ from agents.resume_matcher import (
     KNOWN_SKILLS,
     build_tailored_application_email,
     build_tailored_referral_message,
+    extract_structured_profile_from_resume,
     parse_resume_evidence,
     sanitize_http_url,
     score_opportunity,
@@ -850,6 +851,444 @@ def score_resume_ats(
     }
 
 
+_ATS_HEADING_MAP = [
+    ("summary", re.compile(r"^(?:professional\s+)?(?:summary|profile|objective|about(?:\s+me)?)\b[:\-]*$", re.IGNORECASE)),
+    ("skills", re.compile(r"^(?:technical\s+|core\s+)?(?:skills|technologies|tech\s+stack|competencies|tools)\b[:\-]*$", re.IGNORECASE)),
+    ("experience", re.compile(r"^(?:work\s+|professional\s+)?(?:experience|employment(?:\s+history)?|career(?:\s+history)?|internships?)\b[:\-]*$", re.IGNORECASE)),
+    ("projects", re.compile(r"^(?:key\s+|selected\s+|academic\s+)?projects?\b[:\-]*$", re.IGNORECASE)),
+    ("education", re.compile(r"^(?:education|academic(?:\s+background)?|qualifications?)\b[:\-]*$", re.IGNORECASE)),
+    ("certifications", re.compile(r"^(?:certifications?|licenses?|awards?|achievements?|publications?)\b[:\-]*$", re.IGNORECASE)),
+]
+
+_ROLE_KEYWORD_HINTS = [
+    "Full Stack Engineer",
+    "Full-Stack Developer",
+    "Backend Engineer",
+    "Frontend Engineer",
+    "Software Engineer",
+    "Software Developer",
+    "Data Scientist",
+    "Machine Learning Engineer",
+    "AI Engineer",
+    "DevOps Engineer",
+    "Site Reliability Engineer",
+    "Product Manager",
+    "Data Analyst",
+    "Mobile Engineer",
+]
+
+
+def _split_resume_into_ats_sections(text: str) -> Dict[str, List[str]]:
+    sections: Dict[str, List[str]] = {
+        "header": [],
+        "summary": [],
+        "skills": [],
+        "experience": [],
+        "projects": [],
+        "education": [],
+        "certifications": [],
+    }
+    current = "header"
+    for raw_line in (text or "").splitlines():
+        line = " ".join(raw_line.split()).strip()
+        if not line:
+            continue
+        clean_heading = re.sub(r"[:|\-]+$", "", line).strip()
+        matched_section = ""
+        if len(clean_heading.split()) <= 5:
+            for key, pat in _ATS_HEADING_MAP:
+                if pat.match(clean_heading):
+                    matched_section = key
+                    break
+        if matched_section:
+            current = matched_section
+            continue
+        sections[current].append(line)
+    return sections
+
+
+def _parse_experience_entries(
+    exp_lines: Sequence[str],
+    highlights: Sequence[str],
+    fallback_role: str,
+    years_exp: str,
+) -> List[Dict[str, str]]:
+    entries: List[Dict[str, str]] = []
+    cur: Optional[Dict[str, Any]] = None
+    for line in exp_lines:
+        is_bullet = bool(re.match(r"^[-•*▪◦]\s+", line))
+        clean = re.sub(r"^[-•*▪◦]\s*", "", line).strip()
+        if not clean:
+            continue
+        looks_like_header = (not is_bullet) and (
+            bool(re.search(r"\b(199\d|20[0-3]\d|present)\b", clean, re.IGNORECASE))
+            or (" - " in clean or " — " in clean or " | " in clean or " @ " in clean)
+        )
+        if looks_like_header:
+            if cur:
+                entries.append({
+                    "id": f"exp-{len(entries) + 1}",
+                    "role": cur["role"],
+                    "company": cur["company"],
+                    "period": cur["period"],
+                    "bullets": "\n".join(cur["bullets"]),
+                })
+            period_m = re.search(
+                r"\(?\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+)?(?:199\d|20[0-3]\d)\s*[-–—to]+\s*(?:Present|Current|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{4}|\d{4})\)?",
+                clean,
+                re.IGNORECASE,
+            )
+            period = period_m.group(0).strip("()") if period_m else (f"{years_exp} yrs" if years_exp else "")
+            head_wo_date = re.sub(r"\([^)]*\)$", "", clean).replace(period, "").strip(" -—|,")
+            parts = [p.strip() for p in re.split(r"\s+(?:—|-|\||@|at)\s+", head_wo_date, maxsplit=1) if p.strip()]
+            role_part = parts[0] if parts else fallback_role
+            comp_part = parts[1] if len(parts) > 1 else "Previous Team"
+            cur = {"role": role_part[:80], "company": comp_part[:80], "period": period[:40], "bullets": []}
+        else:
+            if cur is None:
+                cur = {"role": fallback_role, "company": "Experience Highlights", "period": "", "bullets": []}
+            cur["bullets"].append(clean)
+
+    if cur and (cur["bullets"] or cur["role"]):
+        entries.append({
+            "id": f"exp-{len(entries) + 1}",
+            "role": cur["role"],
+            "company": cur["company"],
+            "period": cur["period"],
+            "bullets": "\n".join(cur["bullets"]),
+        })
+    if not entries and highlights:
+        entries.append({
+            "id": "exp-1",
+            "role": fallback_role,
+            "company": "Verified Resume Highlights",
+            "period": f"{years_exp} yrs" if years_exp else "Recent",
+            "bullets": "\n".join(highlights[:4]),
+        })
+    return entries
+
+
+def _parse_project_entries(proj_lines: Sequence[str], skills: Sequence[str]) -> List[Dict[str, str]]:
+    entries: List[Dict[str, str]] = []
+    cur: Optional[Dict[str, Any]] = None
+    for line in proj_lines:
+        is_bullet = bool(re.match(r"^[-•*▪◦]\s+", line))
+        clean = re.sub(r"^[-•*▪◦]\s*", "", line).strip()
+        if not clean:
+            continue
+        if not is_bullet and (len(clean) < 110 or "(" in clean or "|" in clean):
+            if cur:
+                entries.append({
+                    "id": f"proj-{len(entries) + 1}",
+                    "name": cur["name"],
+                    "tech": cur["tech"],
+                    "bullets": "\n".join(cur["bullets"]),
+                })
+            tech_m = re.search(r"\(([^)]+)\)", clean)
+            tech = tech_m.group(1).strip() if tech_m else ", ".join(list(skills)[:4])
+            name = re.sub(r"\([^)]+\)", "", clean).strip(" -—|:")
+            cur = {"name": (name or "Project")[:90], "tech": tech[:90], "bullets": []}
+        else:
+            if cur is None:
+                cur = {"name": "Key Project", "tech": ", ".join(list(skills)[:4]), "bullets": []}
+            cur["bullets"].append(clean)
+    if cur:
+        entries.append({
+            "id": f"proj-{len(entries) + 1}",
+            "name": cur["name"],
+            "tech": cur["tech"],
+            "bullets": "\n".join(cur["bullets"]),
+        })
+    return entries
+
+
+def _compile_ats_resume_text(draft: Dict[str, Any]) -> str:
+    contacts = " | ".join(
+        str(draft.get(k) or "").strip()
+        for k in ("email", "phone", "location", "linkedin", "github", "portfolio")
+        if str(draft.get(k) or "").strip()
+    )
+    exp_blocks: List[str] = []
+    for item in draft.get("experience") or []:
+        bullets = [
+            f"- {ln.strip().lstrip('-•* ')}"
+            for ln in str(item.get("bullets") or "").splitlines()
+            if ln.strip()
+        ]
+        period = f" ({item.get('period')})" if item.get("period") else ""
+        head = f"{item.get('role') or 'Role'} — {item.get('company') or 'Team'}{period}"
+        exp_blocks.append(head + ("\n" + "\n".join(bullets) if bullets else ""))
+
+    proj_blocks: List[str] = []
+    for item in draft.get("projects") or []:
+        bullets = [
+            f"- {ln.strip().lstrip('-•* ')}"
+            for ln in str(item.get("bullets") or "").splitlines()
+            if ln.strip()
+        ]
+        tech = f" ({item.get('tech')})" if item.get("tech") else ""
+        head = f"{item.get('name') or 'Project'}{tech}"
+        proj_blocks.append(head + ("\n" + "\n".join(bullets) if bullets else ""))
+
+    parts = [
+        str(draft.get("name") or "Candidate").strip(),
+        contacts,
+        "",
+        "SUMMARY",
+        str(draft.get("summary") or "").strip(),
+        "",
+        "SKILLS",
+        str(draft.get("skills") or "").strip(),
+        "",
+        "EXPERIENCE",
+        "\n\n".join(exp_blocks).strip(),
+        "",
+        "PROJECTS",
+        "\n\n".join(proj_blocks).strip(),
+        "",
+        "EDUCATION",
+        str(draft.get("education") or "").strip(),
+    ]
+    if str(draft.get("certifications") or "").strip():
+        parts.extend(["", "CERTIFICATIONS", str(draft.get("certifications") or "").strip()])
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(parts)).strip()
+
+
+def _infer_target_role(text: str, prof: Dict[str, Any], skills: Sequence[str]) -> str:
+    explicit = str(prof.get("target_role") or "").strip()
+    if explicit:
+        return explicit
+    for role in _ROLE_KEYWORD_HINTS:
+        if role.lower() in (text or "").lower():
+            return role
+    low_skills = {s.lower() for s in skills}
+    if {"fastapi", "django", "postgresql", "kubernetes"} & low_skills:
+        return "Backend Engineer"
+    if {"react", "typescript", "next.js", "tailwind"} & low_skills:
+        return "Frontend / Full Stack Engineer"
+    if {"pytorch", "tensorflow", "llm", "machine learning"} & low_skills:
+        return "AI / Machine Learning Engineer"
+    return "Software Engineer"
+
+
+def build_profile_from_resume(
+    resume_text: str = "",
+    target_role: str = "",
+    target_location: str = "",
+    profile: Optional[Dict[str, Any]] = None,
+    available_jobs: Sequence[Dict[str, Any]] = (),
+    boards: Sequence[Dict[str, Any]] = (),
+    discover_live_jobs: bool = True,
+    gemini_api_key: str = "",
+    groq_api_key: str = "",
+) -> Dict[str, Any]:
+    """Extract profile + structure details under standard ATS headings + match available jobs."""
+    prof = dict(profile or {})
+    text = (resume_text or str(prof.get("resume_text") or "")).strip()
+    structured = extract_structured_profile_from_resume(text)
+    prof_skills = prof.get("skills") or [
+        s.strip() for s in str(prof.get("skills_summary") or "").split(",") if s.strip()
+    ]
+    evidence = parse_resume_evidence(
+        text,
+        skills=list(dict.fromkeys([*(structured.get("skills") or []), *prof_skills])),
+        college_hint=str(prof.get("college") or structured.get("college") or ""),
+    )
+    skills = list(evidence.get("skills") or structured.get("skills") or prof_skills)
+    inferred_role = (target_role or "").strip() or _infer_target_role(text, prof, skills)
+    loc = (target_location or str(prof.get("target_location") or "")).strip() or "India & Worldwide / Remote"
+
+    cand_name = (
+        structured.get("candidate_name")
+        or (str(prof.get("candidate_name") or "").strip() if prof.get("candidate_name") != "Guest Builder" else "")
+        or "Candidate"
+    )
+    cand_email = structured.get("candidate_email") or str(prof.get("candidate_email") or "").strip()
+    phone = structured.get("phone") or str(prof.get("phone") or "").strip()
+    linkedin_url = structured.get("linkedin_url") or str(prof.get("linkedin_url") or "").strip()
+    github_url = structured.get("github_url") or str(prof.get("github_url") or "").strip()
+    portfolio_url = structured.get("portfolio_url") or str(prof.get("portfolio_url") or "").strip()
+    college = structured.get("college") or evidence.get("college") or str(prof.get("college") or "").strip()
+    degree = structured.get("degree") or str(prof.get("degree") or "").strip()
+    grad_year = structured.get("graduation_year") or str(prof.get("graduation_year") or "").strip()
+    years_exp = structured.get("years_experience") or str(prof.get("years_experience") or "").strip()
+
+    sections = _split_resume_into_ats_sections(text)
+    summary_text = " ".join(sections.get("summary") or []).strip()
+    if not summary_text:
+        summary_text = structured.get("cover_pitch") or (
+            f"{inferred_role} skilled in {', '.join(skills[:6]) or 'software engineering'}"
+            + (f" ({college})" if college else "")
+            + "."
+        )
+
+    highlights = list(evidence.get("highlights") or [])
+    exp_entries = _parse_experience_entries(sections.get("experience") or [], highlights, inferred_role, years_exp)
+    proj_entries = _parse_project_entries(sections.get("projects") or [], skills)
+    edu_line = " · ".join(sections.get("education") or []).strip() or " · ".join(
+        part for part in (degree, college, f"({grad_year})" if grad_year else "") if part
+    )
+    cert_line = "\n".join(sections.get("certifications") or []).strip()
+
+    ats_draft: Dict[str, Any] = {
+        "name": cand_name if cand_name != "Candidate" else "",
+        "email": cand_email,
+        "phone": phone,
+        "location": loc,
+        "linkedin": linkedin_url,
+        "github": github_url,
+        "portfolio": portfolio_url,
+        "targetRole": inferred_role,
+        "summary": summary_text,
+        "skills": ", ".join(skills),
+        "experience": exp_entries,
+        "projects": proj_entries,
+        "education": edu_line,
+        "certifications": cert_line,
+    }
+    compiled_resume = _compile_ats_resume_text(ats_draft)
+
+    built_profile: Dict[str, Any] = {
+        "candidate_name": cand_name,
+        "candidate_email": cand_email,
+        "phone": phone,
+        "target_role": inferred_role,
+        "target_location": loc,
+        "india_priority": bool(prof.get("india_priority", True)),
+        "skills": skills,
+        "skills_summary": ", ".join(skills),
+        "college": college,
+        "degree": degree,
+        "graduation_year": grad_year,
+        "years_experience": years_exp,
+        "linkedin_url": linkedin_url,
+        "github_url": github_url,
+        "portfolio_url": portfolio_url,
+        "cover_pitch": summary_text,
+        "resume_text": compiled_resume or text,
+        "raw_resume_text": text,
+    }
+    application_vault: Dict[str, Any] = {
+        "phone": phone,
+        "city": loc,
+        "linkedin_url": linkedin_url,
+        "github_url": github_url,
+        "portfolio_url": portfolio_url,
+        "current_title": inferred_role,
+        "years_experience": years_exp,
+        "degree": degree,
+        "graduation_year": grad_year,
+        "cover_pitch": summary_text,
+    }
+
+    ats_audit = score_resume_ats(
+        resume_text=compiled_resume or text,
+        target_role=inferred_role,
+        profile=built_profile,
+        gemini_api_key=gemini_api_key,
+        groq_api_key=groq_api_key,
+    )
+
+    candidate_jobs = [dict(j) for j in available_jobs if isinstance(j, dict)]
+    sources_scanned: List[str] = ["Workspace Jobs"] if candidate_jobs else []
+    if discover_live_jobs:
+        try:
+            hunt = run_public_job_hunt(
+                target_role=inferred_role,
+                target_location=loc,
+                india_priority=bool(built_profile.get("india_priority", True)),
+                candidate_name=cand_name,
+                candidate_email=cand_email,
+                skills=skills,
+                college=college,
+                resume_text=compiled_resume or text,
+                boards=list(boards)[:8],
+                include_public_apis=True,
+                include_referrers=False,
+                max_results=8,
+            )
+            sources_scanned.extend(hunt.get("sources_scanned") or [])
+            seen = {
+                (str(j.get("source_url") or "") or f"{j.get('title')}::{j.get('company')}").lower()
+                for j in candidate_jobs
+            }
+            for live_j in hunt.get("jobs") or []:
+                key = (str(live_j.get("source_url") or "") or f"{live_j.get('title')}::{live_j.get('company')}").lower()
+                if key not in seen:
+                    seen.add(key)
+                    candidate_jobs.append(live_j)
+        except Exception:
+            pass
+
+    matched_jobs: List[Dict[str, Any]] = []
+    for raw in candidate_jobs[:16]:
+        details = dict(raw.get("details") or {})
+        jd_text = "\n".join(
+            part for part in (
+                str(details.get("jd_snippet") or ""),
+                str(raw.get("notes") or ""),
+                str(raw.get("title") or ""),
+            ) if part
+        )
+        analysis = analyze_job_vs_resume(
+            title=str(raw.get("title") or inferred_role),
+            company=str(raw.get("company") or "Hiring Team"),
+            location=str(raw.get("location") or loc),
+            jd_text=jd_text,
+            source_url=sanitize_http_url(str(raw.get("source_url") or "")),
+            profile=built_profile,
+        )
+        merged_details = {
+            **details,
+            "source": raw.get("source") or details.get("source") or "Workspace",
+            "matched_skills": analysis["matched_skills"],
+            "missing_skills": analysis["missing_skills"],
+            "tailored_bullets": analysis["tailored_bullets"],
+            "jd_snippet": jd_text[:6000],
+            "application_email": details.get("application_email") or analysis["application_email"],
+            "referral_drafts": details.get("referral_drafts") or [
+                {
+                    "referrer_name": f"{analysis['company']} Insider",
+                    "subject": f"Referral request: {analysis['title']}",
+                    "body": analysis["referral_note"],
+                }
+            ],
+        }
+        seed_raw = f"{analysis['company']}|{analysis['title']}"
+        job_id = raw.get("id") or f"match-{hashlib.sha1(seed_raw.encode('utf-8')).hexdigest()[:10]}"
+        matched_jobs.append({
+            **raw,
+            "id": job_id,
+            "title": analysis["title"],
+            "company": analysis["company"],
+            "location": analysis["location"],
+            "status": raw.get("status") if raw.get("status") in {"ready_to_send", "applied"} else "ready_to_send",
+            "match_score": analysis["match_score"],
+            "matched_skills": analysis["matched_skills"],
+            "missing_skills": analysis["missing_skills"],
+            "freshness_label": raw.get("freshness_label") or "ATS Matched",
+            "notes": raw.get("notes") or f"Matched skills: {', '.join(analysis['matched_skills']) or inferred_role}",
+            "details": merged_details,
+        })
+
+    matched_jobs.sort(key=lambda j: int(j.get("match_score") or 0), reverse=True)
+    summary = (
+        f"Built ATS profile for {cand_name} ({inferred_role} · {len(skills)} skills · "
+        f"ATS Score {ats_audit['overall_score']}/100 Grade {ats_audit['grade']}) and "
+        f"matched {len(matched_jobs)} available role(s)."
+    )
+    return {
+        "built_profile": built_profile,
+        "application_vault": application_vault,
+        "ats_builder_draft": ats_draft,
+        "compiled_ats_resume": compiled_resume,
+        "ats_audit": ats_audit,
+        "matched_jobs": matched_jobs,
+        "sources_scanned": list(dict.fromkeys(sources_scanned)),
+        "summary": summary,
+    }
+
+
 def run_career_ai_agent(
     message: str,
     profile: Optional[Dict[str, Any]] = None,
@@ -990,13 +1429,34 @@ def run_career_ai_agent(
             })
             tool_findings.append(f"URL inspection blocked or failed for {target_url}: {exc}")
 
+    wants_profile_build = (
+        not is_page_copilot
+        and any(
+            k in lower
+            for k in (
+                "build profile",
+                "build my profile",
+                "from my resume",
+                "from resume",
+                "uploaded resume",
+                "ats headings",
+                "structure my resume",
+                "match my resume",
+                "matching jobs",
+                "apply as per",
+                "available jobs",
+            )
+        )
+    )
     wants_ats_score = (
         not is_page_copilot
+        and not wants_profile_build
         and any(k in lower for k in ("ats score", "resume score", "score my resume", "ats audit", "audit my resume"))
     )
     wants_referrals = False if is_page_copilot else any(k in lower for k in ("referral", "refer ", "referrer", "insider", "alumni", "dm "))
     wants_hunt = (
         not is_page_copilot
+        and not wants_profile_build
         and any(k in lower for k in ("find ", "hunt ", "search jobs", "openings", "job ", "jobs ", "roles ", "hiring "))
         and not urls
         and not wants_referrals
@@ -1004,6 +1464,7 @@ def run_career_ai_agent(
     wants_tailor = (
         not is_page_copilot
         and not wants_ats_score
+        and not wants_profile_build
         and any(k in lower for k in ("tailor", "resume", "cv", "bullet", "cover letter", "gap", "rewrite"))
     )
     wants_research = (
@@ -1014,6 +1475,45 @@ def run_career_ai_agent(
     )
 
     company_hint = _extract_company_hint(text)
+
+    if wants_profile_build and not urls:
+        built = build_profile_from_resume(
+            resume_text=str(prof.get("resume_text") or ""),
+            target_role=str(prof.get("target_role") or ""),
+            target_location=str(prof.get("target_location") or "India & Worldwide / Remote"),
+            profile=prof,
+            available_jobs=jobs,
+            boards=boards,
+            discover_live_jobs=True,
+            gemini_api_key=gemini_api_key,
+            groq_api_key=groq_api_key,
+        )
+        actions["built_profile"] = built["built_profile"]
+        actions["application_vault"] = built["application_vault"]
+        actions["ats_builder_draft"] = built["ats_builder_draft"]
+        actions["compiled_ats_resume"] = built["compiled_ats_resume"]
+        actions["ats_audit"] = built["ats_audit"]
+        if built["matched_jobs"]:
+            actions["add_jobs"] = built["matched_jobs"][:8]
+        tool_trace.append({
+            "agent": "Auto Profile & ATS Builder",
+            "tool": "profile_builder",
+            "status": "done",
+            "summary": built["summary"],
+        })
+        top_matches_str = "\n".join(
+            f"- {j['title']} @ {j['company']} ({j.get('match_score')}% match · Matched: {', '.join(j.get('matched_skills') or []) or 'Role Fit'})"
+            for j in built["matched_jobs"][:5]
+        ) or "- No live openings returned yet; your ATS profile and headings are saved."
+        bp = built["built_profile"]
+        tool_findings.append(
+            f"Auto-Built Profile & ATS Headings ({bp.get('candidate_name')} · {bp.get('target_role')} · "
+            f"ATS Score {built['ats_audit']['overall_score']}/100):\n"
+            f"Skills: {bp.get('skills_summary') or 'Upload resume first'}\n"
+            f"Headings Structured: SUMMARY, SKILLS, EXPERIENCE ({len(built['ats_builder_draft'].get('experience') or [])}), "
+            f"PROJECTS ({len(built['ats_builder_draft'].get('projects') or [])}), EDUCATION\n\n"
+            f"Top Matched Available Jobs (Ready to Apply):\n{top_matches_str}"
+        )
 
     if wants_referrals:
         comp = company_hint or (jobs[0].get("company") if jobs else "") or "Stripe"

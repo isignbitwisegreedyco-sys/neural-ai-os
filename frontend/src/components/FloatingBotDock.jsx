@@ -11,6 +11,7 @@ import {
   Maximize2,
   MessageSquare,
   Mic,
+  Paperclip,
   Send,
   Sparkles,
   X,
@@ -24,6 +25,7 @@ const BOT_MODES = [
     icon: Sparkles,
     placeholder: "Ask any career, referral, Workday, Naukri, LinkedIn, or interview wish...",
     starters: [
+      "Build my profile from my uploaded resume, structure under ATS headings, and match available jobs",
       "Find Python & React roles at Razorpay or Stripe and queue drafts",
       "Check my ATS score and audit my resume",
       "Find warm referrers at Figma for Software Engineer",
@@ -98,13 +100,16 @@ export default function FloatingBotDock({
   messages = [],
   sending = false,
   onSendMessage,
+  onUploadResumeInChat,
   onOpenAllActions,
   onOpenFullChat,
   providerLabel = "Live Tool-Use Career Agents",
 }) {
   const [draft, setDraft] = useState("");
   const [copiedKey, setCopiedKey] = useState("");
+  const [uploadingInChat, setUploadingInChat] = useState(false);
   const scrollRef = useRef(null);
+  const fileRef = useRef(null);
 
   const currentBot = BOT_MODES.find((b) => b.id === botMode) || BOT_MODES[0];
 
@@ -293,18 +298,49 @@ export default function FloatingBotDock({
               e.preventDefault();
               handleSubmit();
             }}
-            className="p-2.5 bg-white border-t border-slate-200 flex items-center gap-2"
+            className="p-2.5 bg-white border-t border-slate-200 flex items-center gap-1.5"
           >
+            {onUploadResumeInChat && (
+              <>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept=".pdf,.docx,.txt,.md"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!f) return;
+                    setUploadingInChat(true);
+                    try {
+                      await onUploadResumeInChat(f);
+                    } finally {
+                      setUploadingInChat(false);
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={uploadingInChat || sending}
+                  onClick={() => fileRef.current?.click()}
+                  title="Upload Resume (PDF/DOCX/TXT) to build Profile & Match Jobs"
+                  aria-label="Upload resume into Live Chat"
+                  className="p-2 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 transition shrink-0"
+                >
+                  <Paperclip className={`h-3.5 w-3.5 ${uploadingInChat ? "animate-spin" : ""}`} />
+                </button>
+              </>
+            )}
             <input
               type="text"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              placeholder={currentBot.placeholder}
-              className="flex-1 px-3.5 py-2 rounded-full bg-slate-100 focus:bg-white border border-transparent focus:border-[#0F172A] text-xs focus:outline-none"
+              placeholder={uploadingInChat ? "Building profile & matching jobs..." : currentBot.placeholder}
+              className="flex-1 min-w-0 px-3.5 py-2 rounded-full bg-slate-100 focus:bg-white border border-transparent focus:border-[#0F172A] text-xs focus:outline-none"
             />
             <button
               type="submit"
-              disabled={sending || !draft.trim()}
+              disabled={sending || uploadingInChat || !draft.trim()}
               aria-label="Send message to AI Bot"
               className="p-2.5 rounded-full bg-[#0F172A] hover:bg-slate-800 disabled:opacity-40 text-white transition shrink-0"
             >

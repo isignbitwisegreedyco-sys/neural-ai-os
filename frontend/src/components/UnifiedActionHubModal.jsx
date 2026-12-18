@@ -19,6 +19,7 @@ import {
   Radar,
   Search,
   Sparkles,
+  Upload,
   UserPlus,
   X,
 } from "lucide-react";
@@ -68,6 +69,14 @@ export default function UnifiedActionHubModal({
         desc: "Switch or connect remembered accounts and merge your Express Pass & Memory across visits.",
         badge: "Accounts & Sync",
         icon: UserPlus,
+      },
+      {
+        id: "open-upload",
+        category: "prep",
+        title: "Upload Resume & AI Build Profile + Match Available Jobs",
+        desc: "Drop PDF/DOCX/TXT so AI structures ATS headings, builds Profile & matches live jobs + Live Chat.",
+        badge: "Resume Builder",
+        icon: Upload,
       },
       {
         id: "open-ats",

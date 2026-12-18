@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import PortalAutofillPanel from "./PortalAutofillPanel";
 import PortalBotsHub from "./PortalBotsHub";
 import OrgConnectAutomateHub from "./OrgConnectAutomateHub";
+import ResumeProfileBuilderHub from "./ResumeProfileBuilderHub";
 import AtsResumeStudio from "./AtsResumeStudio";
 import PluginsConnectorHub from "./PluginsConnectorHub";
 import {
@@ -28,6 +29,7 @@ import {
   Send,
   Sparkles,
   Trash2,
+  Upload,
   UserPlus,
   Wand2,
   X,
@@ -105,17 +107,23 @@ export default function CommandCenterTab({
   onApplyBuiltResume,
   onUpdatePlugins,
   onTestBackendPlugins,
+  messages = [],
+  sendingChat = false,
+  onBuildProfileFromResume,
+  onUploadAndBuild,
+  onSendChatCommand,
 }) {
   const [wish, setWish] = useState("");
   const [runningWish, setRunningWish] = useState(false);
   const [lastResult, setLastResult] = useState(null);
-  const [localPanel, setLocalPanel] = useState("connect");
+  const [localPanel, setLocalPanel] = useState("upload");
   const panel = controlledPanel || localPanel;
   const setPanel = (p) => {
     setLocalPanel(p);
     onChangePanel?.(p);
   };
   const [syncingBoards, setSyncingBoards] = useState(false);
+  const [selectedAtsJob, setSelectedAtsJob] = useState(null);
 
   // Paste Post Parser state
   const [pastedText, setPastedText] = useState("");
@@ -346,7 +354,7 @@ export default function CommandCenterTab({
             </h1>
           </div>
           <div className="relative z-10 flex flex-wrap items-center gap-2">
-            {onOpenAllActions && (
+              {onOpenAllActions && (
               <button
                 type="button"
                 onClick={onOpenAllActions}
@@ -357,8 +365,15 @@ export default function CommandCenterTab({
             )}
             <button
               type="button"
-              onClick={() => setPanel("portals")}
+              onClick={() => setPanel("upload")}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/15 hover:bg-white/25 text-xs font-semibold transition"
+            >
+              <Upload className="h-3.5 w-3.5 text-emerald-300" /> Upload &amp; Build Profile
+            </button>
+            <button
+              type="button"
+              onClick={() => setPanel("portals")}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold transition"
             >
               <Bot className="h-3.5 w-3.5 text-emerald-300" /> Hopin · Workday · Naukri · LinkedIn
             </button>
@@ -493,19 +508,19 @@ export default function CommandCenterTab({
               onClick={onOpenAllActions}
               className="text-[11px] font-bold text-indigo-700 hover:underline"
             >
-              Search All 22 Actions (⌘K) →
+              Search All 23 Actions (⌘K) →
             </button>
           )}
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-left text-xs">
           {[
-            { label: "Connect Orgs", sub: "1-Click Automate", action: () => setPanel("connect") },
+            { label: "Upload & Build Profile", sub: "Resume → ATS → Jobs", action: () => setPanel("upload") },
             { label: "ATS Score & Builder", sub: "0-100 Audit + PDF", action: () => setPanel("ats") },
+            { label: "Connect Orgs", sub: "1-Click Automate", action: () => setPanel("connect") },
             { label: "Plugins Connector", sub: "Models · Hooks · ATS", action: () => setPanel("plugins") },
             { label: "Portal Bots", sub: "Hopin·Workday·Naukri·IN", action: () => setPanel("portals") },
             { label: "Ready Drafts", sub: `${jobs.length} Roles Queued`, action: () => onNavigateTab?.("jobs") },
             { label: "Auto-Fill Vault", sub: "Workday+ATS Bookmarklet", action: () => setPanel("autofill") },
-            { label: "Interview & Deck", sub: "Coach + 5-Slide Pitch", action: () => setPanel("interview") },
             { label: "Accounts & Sync", sub: user?.name || "Remember Me", action: () => onOpenAuthModal?.() },
           ].map((tile) => (
             <button
@@ -524,8 +539,9 @@ export default function CommandCenterTab({
       {/* Sub-Panel Switcher */}
       <div className="flex flex-wrap items-center gap-2 border-b border-stone-200 pb-3">
         {[
-          { id: "connect", label: `Connect Orgs & Autopilot (${connectedOrganizations.length})`, icon: Building2 },
+          { id: "upload", label: "Upload Resume & Build Profile", icon: Upload },
           { id: "ats", label: "ATS Score & Resume Builder", icon: FileCheck2 },
+          { id: "connect", label: `Connect Orgs & Autopilot (${connectedOrganizations.length})`, icon: Building2 },
           { id: "plugins", label: "Plugins Connector", icon: Plug },
           { id: "portals", label: "Hopin · Workday · Naukri · LinkedIn", icon: Bot },
           { id: "radar", label: "Radar & Paste-Post Parser", icon: Radar },
@@ -553,6 +569,29 @@ export default function CommandCenterTab({
           );
         })}
       </div>
+
+      {/* PANEL -2: UPLOAD RESUME -> AI PROFILE & ATS HEADINGS -> JOB MATCH & LIVE CHAT */}
+      {panel === "upload" && (
+        <ResumeProfileBuilderHub
+          profile={profile}
+          applicationVault={applicationVault}
+          jobs={jobs}
+          atsBuilderDraft={atsBuilderDraft}
+          activeResumeName={activeResumeName}
+          messages={messages}
+          sendingChat={sendingChat}
+          onUploadAndBuild={onUploadAndBuild}
+          onBuildProfileFromResume={onBuildProfileFromResume}
+          onSendChatCommand={onSendChatCommand}
+          onOpenAtsStudio={(job) => {
+            setSelectedAtsJob(job || null);
+            setPanel("ats");
+          }}
+          onOpenPipeline={() => onNavigateTab?.("jobs")}
+          onOpenAutofillVault={() => setPanel("autofill")}
+          onOpenBotDock={onOpenBotDock}
+        />
+      )}
 
       {/* PANEL -1: SINGLE-CLICK ORGANIZATION & PORTAL AUTOPILOT */}
       {panel === "connect" && (
@@ -587,6 +626,7 @@ export default function CommandCenterTab({
           applicationVault={applicationVault}
           jobs={jobs}
           savedDraft={atsBuilderDraft}
+          preselectedJob={selectedAtsJob}
           onSaveDraft={onSaveAtsDraft}
           onScoreResume={onScoreResume}
           onApplyBuiltResume={onApplyBuiltResume}

@@ -484,6 +484,93 @@ class AiAgentAndPublicFixesTests(unittest.TestCase):
             self.assertTrue(any(t["tool"] == "ats_scorer" for t in body_chat["tool_trace"]))
             self.assertIn("ATS", body_chat["reply"])
 
+    def test_build_profile_from_resume_creates_ats_headings_and_matches_jobs(self):
+        with patch.dict(os.environ, {"SUPABASE_URL": "https://demo.supabase.co", "SUPABASE_ANON_KEY": "anon"}, clear=False):
+            import main
+
+            uploaded_resume = (
+                "Ananya Verma\n"
+                "ananya.verma@example.com | +91 9811122233 | linkedin.com/in/ananya-v | github.com/ananyav\n\n"
+                "Summary\nBackend Software Engineer with 3+ years scaling Python and FastAPI microservices.\n\n"
+                "Experience\n"
+                "Senior Backend Engineer - FinGrid Labs (2023 - Present)\n"
+                "- Built FastAPI & PostgreSQL payment webhooks reducing latency by 44% across 200k daily requests.\n"
+                "- Containerized workers with Docker and Redis cutting deploy time by 35%.\n\n"
+                "Projects\n"
+                "Realtime Risk Engine (Python, FastAPI, Docker)\n"
+                "- Designed streaming fraud checks with 99.9% uptime.\n\n"
+                "Skills\nPython, FastAPI, PostgreSQL, Docker, Redis, React\n\n"
+                "Education\nB.Tech Computer Science, NIT Trichy (2022)\n"
+            )
+            sample_jobs = [
+                {
+                    "id": "job-py",
+                    "title": "Backend Engineer (Python/FastAPI)",
+                    "company": "Razorpay",
+                    "location": "Bengaluru, India",
+                    "source_url": "https://boards.greenhouse.io/razorpaysoftwareprivatelimited/jobs/1",
+                    "notes": "Requires Python, FastAPI, PostgreSQL, Redis, Docker, Kubernetes.",
+                },
+                {
+                    "id": "job-ios",
+                    "title": "Senior iOS Engineer",
+                    "company": "MobileCo",
+                    "location": "Mumbai, India",
+                    "source_url": "https://example.com/ios",
+                    "notes": "Requires Swift, UIKit, SwiftUI, Xcode, CoreData.",
+                },
+            ]
+
+            st, body, _ = _asgi_request(
+                main.app,
+                "POST",
+                "/api/ai/build-profile-from-resume",
+                json_body={
+                    "resume_text": uploaded_resume,
+                    "target_role": "Backend Engineer",
+                    "available_jobs": sample_jobs,
+                    "discover_live_jobs": False,
+                },
+            )
+            self.assertEqual(st, 200, body)
+            self.assertEqual(body["built_profile"]["candidate_name"], "Ananya Verma")
+            self.assertEqual(body["built_profile"]["candidate_email"], "ananya.verma@example.com")
+            self.assertIn("Python", body["built_profile"]["skills"])
+            self.assertIn("FastAPI", body["built_profile"]["skills"])
+            self.assertIn("SUMMARY", body["compiled_ats_resume"])
+            self.assertIn("EXPERIENCE", body["compiled_ats_resume"])
+            self.assertIn("EDUCATION", body["compiled_ats_resume"])
+            self.assertTrue(len(body["ats_builder_draft"]["experience"]) >= 1)
+            self.assertGreaterEqual(body["ats_audit"]["overall_score"], 68)
+            self.assertEqual(len(body["matched_jobs"]), 2)
+            self.assertEqual(body["matched_jobs"][0]["company"], "Razorpay")
+            self.assertIn("Python", body["matched_jobs"][0]["matched_skills"])
+            self.assertIn("application_email", body["matched_jobs"][0]["details"])
+
+            with patch(
+                "agents.career_ai_agent.run_public_job_hunt",
+                return_value={"jobs": sample_jobs, "sources_scanned": ["MockBoard"]},
+            ):
+                st_chat, body_chat, _ = _asgi_request(
+                    main.app,
+                    "POST",
+                    "/api/ai/agent",
+                    json_body={
+                        "message": "Build my profile from my uploaded resume, structure under ATS headings, and match available jobs",
+                        "profile": {
+                            "resume_text": uploaded_resume,
+                            "target_role": "Backend Engineer",
+                        },
+                        "jobs": sample_jobs,
+                    },
+                )
+            self.assertEqual(st_chat, 200, body_chat)
+            self.assertTrue(any(t["tool"] == "profile_builder" for t in body_chat["tool_trace"]))
+            self.assertIn("built_profile", body_chat["actions"])
+            self.assertIn("ats_builder_draft", body_chat["actions"])
+            self.assertIn("ats_audit", body_chat["actions"])
+            self.assertTrue(len(body_chat["actions"].get("add_jobs") or []) >= 1)
+
 
 if __name__ == "__main__":
     unittest.main()
