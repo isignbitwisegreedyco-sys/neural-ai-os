@@ -404,6 +404,8 @@ def extract_structured_profile_from_resume(resume_text: str) -> Dict[str, Any]:
         lower = raw.lower()
         if any(lower in full_em or lower == d or lower.endswith("." + d) for full_em in email_lowers for d in email_domains):
             continue
+        if lower.rstrip(".") in {"b.tech", "m.tech", "b.e", "m.e", "b.sc", "m.sc"}:
+            continue
         if any(lower.endswith(ext) for ext in (".js", ".ts", ".py", ".css", ".png", ".jpg", ".pdf")):
             continue
         full_url = sanitize_http_url(raw if lower.startswith(("http://", "https://")) else f"https://{raw}")
@@ -418,7 +420,12 @@ def extract_structured_profile_from_resume(resume_text: str) -> Dict[str, Any]:
 
     deg_match = _DEGREE_RE.search(text)
     degree = re.sub(r"\s+", " ", deg_match.group(1)).strip(" ,-|")[:80] if deg_match else ""
-    year_match = re.search(r"\b(199\d|20[0-3]\d)\b", text)
+    edu_line_m = re.search(
+        r"(?:education|b\.?tech|m\.?tech|bachelor|master|university|institute|iit|nit|iiit|bits)[^\n]*\b(199\d|20[0-3]\d)\b",
+        text,
+        re.IGNORECASE,
+    )
+    year_match = edu_line_m or re.search(r"\b(199\d|20[0-3]\d)\b", text)
     graduation_year = year_match.group(1) if year_match else ""
     exp_match = re.search(r"\b(\d+(?:\.\d+)?)\+?\s*(?:years?|yrs?)\b", text, re.IGNORECASE)
     years_experience = exp_match.group(1) if exp_match else ""

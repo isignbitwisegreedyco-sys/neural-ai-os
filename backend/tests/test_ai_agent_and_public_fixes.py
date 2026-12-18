@@ -535,6 +535,8 @@ class AiAgentAndPublicFixesTests(unittest.TestCase):
             self.assertEqual(st, 200, body)
             self.assertEqual(body["built_profile"]["candidate_name"], "Ananya Verma")
             self.assertEqual(body["built_profile"]["candidate_email"], "ananya.verma@example.com")
+            self.assertEqual(body["built_profile"]["portfolio_url"], "")
+            self.assertEqual(body["built_profile"]["graduation_year"], "2022")
             self.assertIn("Python", body["built_profile"]["skills"])
             self.assertIn("FastAPI", body["built_profile"]["skills"])
             self.assertIn("SUMMARY", body["compiled_ats_resume"])

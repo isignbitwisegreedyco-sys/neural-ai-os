@@ -155,7 +155,7 @@ export default function ResumeProfileBuilderHub({
   const atsGrade = buildResult?.ats_audit?.grade;
 
   return (
-    <div className="space-y-6 fade-up">
+    <div className="space-y-6 pb-20 fade-up">
       {/* HERO UPLOAD & AUTO PROFILE BUILDER */}
       <section className="pass-foil relative overflow-hidden rounded-3xl p-6 text-white border border-indigo-900/40 shadow-xl space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
