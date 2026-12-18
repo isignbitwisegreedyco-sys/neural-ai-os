@@ -127,7 +127,7 @@ export default function FloatingBotDock({
   };
 
   return (
-    <div className="fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2.5 max-w-[calc(100vw-2rem)]">
+    <div className="fixed bottom-3 right-3 sm:bottom-4 sm:right-4 z-40 flex flex-col items-end gap-2.5 max-w-[calc(100vw-1.5rem)]">
       {open && (
         <div
           role="dialog"
@@ -185,7 +185,7 @@ export default function FloatingBotDock({
           </div>
 
           {/* 6-Bot Switcher Pills */}
-          <div className="px-3 py-2 bg-slate-50 border-b border-slate-200/80 flex items-center gap-1.5 overflow-x-auto">
+          <div className="px-3 py-2 bg-slate-50 border-b border-slate-200/80 flex flex-wrap items-center gap-1">
             {BOT_MODES.map((mode) => {
               const active = botMode === mode.id;
               return (
@@ -193,7 +193,7 @@ export default function FloatingBotDock({
                   key={mode.id || "all"}
                   type="button"
                   onClick={() => onChangeBotMode?.(mode.id)}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 transition cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-bold shrink-0 transition cursor-pointer ${
                     active
                       ? "bg-[#0F172A] text-white shadow-2xs"
                       : "bg-white border border-slate-200 text-slate-600 hover:text-[#0F172A]"

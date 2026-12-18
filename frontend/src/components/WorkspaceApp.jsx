@@ -421,15 +421,25 @@ export default function WorkspaceApp({
     <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col">
       {/* Commercial Top App Header */}
       <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <BrandLogo size="md" animated />
-            <div className="leading-tight">
-              <div className="flex items-center gap-2">
-                <span className="font-extrabold text-sm tracking-tight text-[#0F172A]">NeuralJobs</span>
-                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+            <div className="leading-tight min-w-0">
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <span className="font-extrabold text-sm tracking-tight text-[#0F172A] truncate">NeuralJobs</span>
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  {isBrowserUser ? "Free Workspace" : isCloudDemo ? "Preview" : isCloudUser ? "Cloud" : "Local"}
+                  {isBrowserUser ? (
+                    <>
+                      Free<span className="hidden sm:inline">&nbsp;Workspace</span>
+                    </>
+                  ) : isCloudDemo ? (
+                    "Preview"
+                  ) : isCloudUser ? (
+                    "Cloud"
+                  ) : (
+                    "Local"
+                  )}
                 </span>
               </div>
               <div className="text-[11px] text-slate-500 hidden sm:block">
@@ -457,11 +467,11 @@ export default function WorkspaceApp({
             })}
           </nav>
 
-          <div className="flex items-center gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setAllActionsOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-gradient-to-r from-[#0F172A] to-[#1E1B4B] hover:opacity-95 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+              className="whitespace-nowrap inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-gradient-to-r from-[#0F172A] to-[#1E1B4B] hover:opacity-95 text-white text-[11px] sm:text-xs font-bold shadow-xs transition cursor-pointer shrink-0"
               title="Open One-Spot All Actions Hub (Cmd/Ctrl+K)"
             >
               <Command className="h-3.5 w-3.5 text-emerald-300" />
@@ -471,7 +481,7 @@ export default function WorkspaceApp({
             <button
               type="button"
               onClick={() => setBotDockOpen((v) => !v)}
-              className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-bold transition cursor-pointer ${
+              className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
                 botDockOpen
                   ? "bg-emerald-600 border-emerald-600 text-white"
                   : "bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100"
@@ -484,7 +494,7 @@ export default function WorkspaceApp({
             <button
               onClick={onRefresh}
               title="Refresh"
-              className="p-2 rounded-full text-slate-500 hover:text-[#0F172A] hover:bg-slate-100 transition"
+              className="hidden sm:inline-flex p-2 rounded-full text-slate-500 hover:text-[#0F172A] hover:bg-slate-100 transition"
             >
               <RefreshCw className="h-4 w-4" />
             </button>
@@ -500,7 +510,7 @@ export default function WorkspaceApp({
             <button
               onClick={onLogout}
               title="Log out"
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-600 transition"
+              className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-full border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-600 transition shrink-0"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Log out</span>
