@@ -1982,6 +1982,72 @@ export default function App() {
     }));
   };
 
+  const handleScoreResume = async (payload) => {
+    return await apiFetch("/api/ai/score-resume", {
+      method: "POST",
+      body: JSON.stringify({
+        ...payload,
+        gemini_api_key: sessionGeminiKey,
+        groq_api_key: sessionGroqKey,
+      }),
+    });
+  };
+
+  const handleSaveAtsDraft = (draft) => {
+    setBrowserState((prev) => ({
+      ...prev,
+      atsBuilderDraft: draft,
+    }));
+  };
+
+  const handleApplyBuiltResume = (fields = {}) => {
+    const profilePatch = {
+      ...(fields.candidate_name ? { candidate_name: fields.candidate_name } : {}),
+      ...(fields.candidate_email ? { candidate_email: fields.candidate_email } : {}),
+      ...(fields.target_role ? { target_role: fields.target_role } : {}),
+      ...(fields.skills_summary !== undefined ? { skills_summary: fields.skills_summary } : {}),
+      ...(fields.resume_text !== undefined ? { resume_text: fields.resume_text } : {}),
+    };
+    const vaultPatch = {
+      ...(fields.phone !== undefined ? { phone: fields.phone } : {}),
+      ...(fields.city !== undefined ? { city: fields.city } : {}),
+      ...(fields.linkedin_url !== undefined ? { linkedin_url: fields.linkedin_url } : {}),
+      ...(fields.github_url !== undefined ? { github_url: fields.github_url } : {}),
+      ...(fields.portfolio_url !== undefined ? { portfolio_url: fields.portfolio_url } : {}),
+      ...(fields.cover_pitch !== undefined ? { cover_pitch: fields.cover_pitch } : {}),
+    };
+    setProfileForm((prev) => ({ ...prev, ...profilePatch }));
+    const memoryEntry = {
+      id: `mem-ats-${Date.now()}`,
+      category: "resume",
+      key_name: "Updated ATS Resume",
+      value: `Synced single-column ATS resume for ${fields.target_role || profileForm.target_role || "Target Role"}`,
+      updated_at: new Date().toISOString(),
+    };
+    const nextState = {
+      ...browserState,
+      profile: { ...(browserState.profile || {}), ...profilePatch },
+      applicationVault: { ...(browserState.applicationVault || {}), ...vaultPatch },
+      memories: [memoryEntry, ...(browserState.memories || [])].slice(0, 40),
+    };
+    setBrowserState(nextState);
+    if (user?.authProvider === "browser") {
+      syncFromBrowserState(nextState);
+    }
+    setJobNotice("Saved upgraded ATS Resume into Workspace Profile & Auto-Fill Vault.");
+  };
+
+  const handleUpdatePlugins = (patch = {}) => {
+    setBrowserState((prev) => ({
+      ...prev,
+      connectedPlugins: { ...(prev.connectedPlugins || {}), ...patch },
+    }));
+  };
+
+  const handleTestBackendPlugins = async () => {
+    return await apiFetch("/api/custom/ping");
+  };
+
   const modalWorkspaceStats = {
     jobsCount: (jobData.jobs || browserState.jobs || []).length,
     orgsCount: (browserState.connectedOrganizations || []).length,
@@ -2139,6 +2205,13 @@ export default function App() {
       connectedOrganizations={browserState.connectedOrganizations || []}
       onConnectOrganization={handleConnectOrganization}
       onRemoveOrganization={handleRemoveOrganization}
+      connectedPlugins={browserState.connectedPlugins || {}}
+      atsBuilderDraft={browserState.atsBuilderDraft || null}
+      onScoreResume={handleScoreResume}
+      onSaveAtsDraft={handleSaveAtsDraft}
+      onApplyBuiltResume={handleApplyBuiltResume}
+      onUpdatePlugins={handleUpdatePlugins}
+      onTestBackendPlugins={handleTestBackendPlugins}
       welcomeBanner={welcomeBanner}
       onDismissWelcomeBanner={() => setWelcomeBanner("")}
       onOpenAuthModal={() => setAuthModal("magic")}

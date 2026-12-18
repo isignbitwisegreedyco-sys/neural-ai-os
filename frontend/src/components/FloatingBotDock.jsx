@@ -25,6 +25,7 @@ const BOT_MODES = [
     placeholder: "Ask any career, referral, Workday, Naukri, LinkedIn, or interview wish...",
     starters: [
       "Find Python & React roles at Razorpay or Stripe and queue drafts",
+      "Check my ATS score and audit my resume",
       "Find warm referrers at Figma for Software Engineer",
     ],
   },

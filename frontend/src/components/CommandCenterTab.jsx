@@ -2,6 +2,8 @@ import React, { useEffect, useState } from "react";
 import PortalAutofillPanel from "./PortalAutofillPanel";
 import PortalBotsHub from "./PortalBotsHub";
 import OrgConnectAutomateHub from "./OrgConnectAutomateHub";
+import AtsResumeStudio from "./AtsResumeStudio";
+import PluginsConnectorHub from "./PluginsConnectorHub";
 import {
   Bot,
   Briefcase,
@@ -14,10 +16,12 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FileCheck2,
   KeyRound,
   Mail,
   Maximize2,
   Mic,
+  Plug,
   Plus,
   Presentation,
   Radar,
@@ -90,6 +94,17 @@ export default function CommandCenterTab({
   onConnectOrganization,
   onRemoveOrganization,
   onOpenAuthModal,
+  hasGeminiKey = false,
+  hasGroqKey = false,
+  aiProviderPref = "auto",
+  onSaveAiKeys,
+  connectedPlugins = {},
+  atsBuilderDraft = null,
+  onScoreResume,
+  onSaveAtsDraft,
+  onApplyBuiltResume,
+  onUpdatePlugins,
+  onTestBackendPlugins,
 }) {
   const [wish, setWish] = useState("");
   const [runningWish, setRunningWish] = useState(false);
@@ -478,13 +493,15 @@ export default function CommandCenterTab({
               onClick={onOpenAllActions}
               className="text-[11px] font-bold text-indigo-700 hover:underline"
             >
-              Search All 20 Actions (⌘K) →
+              Search All 22 Actions (⌘K) →
             </button>
           )}
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-left text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-left text-xs">
           {[
             { label: "Connect Orgs", sub: "1-Click Automate", action: () => setPanel("connect") },
+            { label: "ATS Score & Builder", sub: "0-100 Audit + PDF", action: () => setPanel("ats") },
+            { label: "Plugins Connector", sub: "Models · Hooks · ATS", action: () => setPanel("plugins") },
             { label: "Portal Bots", sub: "Hopin·Workday·Naukri·IN", action: () => setPanel("portals") },
             { label: "Ready Drafts", sub: `${jobs.length} Roles Queued`, action: () => onNavigateTab?.("jobs") },
             { label: "Auto-Fill Vault", sub: "Workday+ATS Bookmarklet", action: () => setPanel("autofill") },
@@ -508,6 +525,8 @@ export default function CommandCenterTab({
       <div className="flex flex-wrap items-center gap-2 border-b border-stone-200 pb-3">
         {[
           { id: "connect", label: `Connect Orgs & Autopilot (${connectedOrganizations.length})`, icon: Building2 },
+          { id: "ats", label: "ATS Score & Resume Builder", icon: FileCheck2 },
+          { id: "plugins", label: "Plugins Connector", icon: Plug },
           { id: "portals", label: "Hopin · Workday · Naukri · LinkedIn", icon: Bot },
           { id: "radar", label: "Radar & Paste-Post Parser", icon: Radar },
           { id: "sources", label: `Multi-Portal Boards (${enabledBoardsCount}/${companyBoards.length})`, icon: Briefcase },
@@ -558,6 +577,39 @@ export default function CommandCenterTab({
           onOpenUrlInBrowser={onOpenUrlInBrowser}
           onOpenAuthModal={onOpenAuthModal}
           onOpenBotDock={onOpenBotDock}
+        />
+      )}
+
+      {/* ATS SCORE & SINGLE-COLUMN RESUME BUILDER */}
+      {panel === "ats" && (
+        <AtsResumeStudio
+          profile={profile}
+          applicationVault={applicationVault}
+          jobs={jobs}
+          savedDraft={atsBuilderDraft}
+          onSaveDraft={onSaveAtsDraft}
+          onScoreResume={onScoreResume}
+          onApplyBuiltResume={onApplyBuiltResume}
+          onUploadResume={onUploadResume}
+        />
+      )}
+
+      {/* PLUGINS & INTEGRATIONS CONNECTOR HUB */}
+      {panel === "plugins" && (
+        <PluginsConnectorHub
+          profile={profile}
+          applicationVault={applicationVault}
+          hasGeminiKey={hasGeminiKey}
+          hasGroqKey={hasGroqKey}
+          aiProviderPref={aiProviderPref}
+          onSaveAiKeys={onSaveAiKeys}
+          companyBoards={companyBoards}
+          onToggleBoard={onToggleBoard}
+          connectedPlugins={connectedPlugins}
+          onUpdatePlugins={onUpdatePlugins}
+          onTestBackendPlugins={onTestBackendPlugins}
+          onOpenAutofillVault={() => setPanel("autofill")}
+          onOpenAuthModal={onOpenAuthModal}
         />
       )}
 

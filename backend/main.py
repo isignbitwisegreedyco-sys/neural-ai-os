@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from agents import custom_plugins
 from agents.browser_agent import browse_webpage, fill_form_on_webpage, list_browser_sessions, web_search
-from agents.career_ai_agent import analyze_job_vs_resume, connect_organization_autopilot, inspect_public_url, run_career_ai_agent
+from agents.career_ai_agent import analyze_job_vs_resume, connect_organization_autopilot, inspect_public_url, run_career_ai_agent, score_resume_ats
 from agents.code_studio import list_workspace_files, run_python_sandbox
 from agents.discovery_sources import find_company_referrers, run_public_job_hunt
 from agents.email_sender import send_ready_email
@@ -1360,6 +1360,16 @@ class ConnectOrganizationRequest(BaseModel):
     max_results: int = Field(default=6, ge=1, le=12)
 
 
+class ScoreResumeRequest(BaseModel):
+    resume_text: str = Field(default="", max_length=30000)
+    target_role: str = Field(default="Software Engineer", max_length=160)
+    job_description: str = Field(default="", max_length=20000)
+    job_url: str = Field(default="", max_length=1000)
+    profile: Dict[str, Any] = Field(default_factory=dict)
+    gemini_api_key: str = Field(default="", max_length=300)
+    groq_api_key: str = Field(default="", max_length=300)
+
+
 @app.post("/api/jobs/parse-resume")
 async def parse_uploaded_resume_stateless(file: UploadFile = File(...)) -> Dict[str, Any]:
     """Extract PDF/DOCX/TXT resume text and structured autofill fields in memory without server storage."""
@@ -1467,6 +1477,23 @@ async def connect_organization_stateless(payload: ConnectOrganizationRequest) ->
         target_location=payload.target_location,
         profile=payload.profile,
         max_results=payload.max_results,
+    )
+
+
+@app.post("/api/ai/score-resume")
+async def score_resume_stateless(payload: ScoreResumeRequest) -> Dict[str, Any]:
+    """Run a 100-point ATS Resume Scorer audit with subscores, keyword gaps, and rewrite suggestions."""
+    from starlette.concurrency import run_in_threadpool
+
+    return await run_in_threadpool(
+        score_resume_ats,
+        resume_text=payload.resume_text,
+        target_role=payload.target_role,
+        job_description=payload.job_description,
+        job_url=payload.job_url,
+        profile=payload.profile,
+        gemini_api_key=payload.gemini_api_key,
+        groq_api_key=payload.groq_api_key,
     )
 
 

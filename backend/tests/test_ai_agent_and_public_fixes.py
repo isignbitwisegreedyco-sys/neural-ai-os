@@ -427,6 +427,63 @@ class AiAgentAndPublicFixesTests(unittest.TestCase):
             self.assertIn("myworkdayjobs.com", body["portal_links"]["workday"])
             self.assertIn("linkedin.com", body["portal_links"]["linkedin_people"])
 
+    def test_score_resume_ats_evaluates_sections_metrics_and_jd_keywords(self):
+        with patch.dict(os.environ, {"SUPABASE_URL": "https://demo.supabase.co", "SUPABASE_ANON_KEY": "anon"}, clear=False):
+            import main
+
+            strong_resume = (
+                "Ankush Sharma\n"
+                "ankush.sharma@gmail.com | +91 9876543210 | linkedin.com/in/ankush | github.com/ankush\n\n"
+                "Summary\nBackend engineer building scalable APIs in India.\n\n"
+                "Experience\n"
+                "- Built distributed microservices in Python, FastAPI, and PostgreSQL reducing p95 latency by 42% for 50000 users.\n"
+                "- Shipped Dockerized async workers handling 120k daily events.\n\n"
+                "Projects\n"
+                "- Designed an AI resume matcher with React and SQL.\n\n"
+                "Skills\nPython, FastAPI, PostgreSQL, Docker, React, SQL\n\n"
+                "Education\nB.Tech Computer Science, IIT Kanpur (2024)\n"
+            )
+            st, body, _ = _asgi_request(
+                main.app,
+                "POST",
+                "/api/ai/score-resume",
+                json_body={
+                    "resume_text": strong_resume,
+                    "target_role": "Backend Engineer",
+                    "job_description": "Seeking Backend Engineer with Python, FastAPI, PostgreSQL, Docker, and Kubernetes experience.",
+                    "profile": {"candidate_name": "Ankush Sharma", "candidate_email": "ankush.sharma@gmail.com"},
+                },
+            )
+            self.assertEqual(st, 200, body)
+            self.assertGreaterEqual(body["overall_score"], 75)
+            self.assertEqual(body["subscores"]["contact"]["score"], 15)
+            self.assertIn("Python", body["matched_keywords"])
+            self.assertIn("FastAPI", body["matched_keywords"])
+            self.assertIn("Kubernetes", body["missing_keywords"])
+            self.assertTrue(len(body["improvements"]) >= 1)
+
+            st_low, body_low, _ = _asgi_request(
+                main.app,
+                "POST",
+                "/api/ai/score-resume",
+                json_body={"resume_text": "Hello I want a job", "target_role": "Backend Engineer"},
+            )
+            self.assertEqual(st_low, 200, body_low)
+            self.assertLess(body_low["overall_score"], 45)
+
+            st_chat, body_chat, _ = _asgi_request(
+                main.app,
+                "POST",
+                "/api/ai/agent",
+                json_body={
+                    "message": "Check my ATS score and audit my resume",
+                    "profile": {"candidate_name": "Ankush Sharma", "resume_text": strong_resume, "target_role": "Backend Engineer"},
+                },
+            )
+            self.assertEqual(st_chat, 200, body_chat)
+            self.assertTrue(any(t["tool"] == "ats_scorer" for t in body_chat["tool_trace"]))
+            self.assertIn("ATS", body_chat["reply"])
+
 
 if __name__ == "__main__":
     unittest.main()

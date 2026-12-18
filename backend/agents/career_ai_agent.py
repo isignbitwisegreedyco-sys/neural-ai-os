@@ -661,6 +661,195 @@ def connect_organization_autopilot(
     }
 
 
+_ACTION_VERB_RE = re.compile(
+    r"\b(built|led|designed|shipped|reduced|increased|owned|scaled|automated|launched|improved|architected|engineered|developed|created|optimized|delivered|managed|deployed)\b",
+    re.IGNORECASE,
+)
+_METRIC_RE = re.compile(
+    r"(?:\d+(?:\.\d+)?%|\$\d+[A-Za-z0-9,.]*|\d+x\b|\b\d+(?:\.\d+)?\s*(?:k|m|b|lpa|cr|ms|sec|s|min|hrs?|hours?|days?|users?|customers?|requests?|req/s|services|apis)\b)",
+    re.IGNORECASE,
+)
+
+
+def score_resume_ats(
+    resume_text: str = "",
+    target_role: str = "Software Engineer",
+    job_description: str = "",
+    job_url: str = "",
+    profile: Optional[Dict[str, Any]] = None,
+    gemini_api_key: str = "",
+    groq_api_key: str = "",
+) -> Dict[str, Any]:
+    """Perform a transparent multi-factor 100-point ATS audit grounded strictly in the real resume."""
+    prof = dict(profile or {})
+    text = (resume_text or prof.get("resume_text") or "").strip()
+    lower = text.lower()
+    jd = (job_description or "").strip()
+    if (job_url or "").strip() and len(jd) < 500:
+        try:
+            page = inspect_public_url(job_url.strip())
+            fetched = str(page.get("cleanText") or "").strip()
+            if fetched:
+                jd = f"{jd}\n{fetched}".strip()
+        except Exception:
+            pass
+
+    raw_prof_skills = prof.get("skills") or [
+        s.strip() for s in str(prof.get("skills_summary") or "").split(",") if s.strip()
+    ]
+    evidence = parse_resume_evidence(text, skills=list(raw_prof_skills), college_hint=str(prof.get("college") or ""))
+    cand_skills = list(evidence.get("skills") or [])
+    cand_lower = {s.lower() for s in cand_skills}
+
+    # 1. Contact & Links (0-15)
+    has_email = bool(
+        re.search(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,12}\b", text)
+        or (prof.get("candidate_email") or "").strip()
+    )
+    has_phone = bool(re.search(r"(?:\+?\d[\d\s().-]{8,16}\d)", text) or (prof.get("phone") or "").strip())
+    has_linkedin = "linkedin.com" in lower or bool((prof.get("linkedin_url") or "").strip())
+    has_portfolio = ("github.com" in lower or "http" in lower or bool((prof.get("github_url") or prof.get("portfolio_url") or "").strip()))
+    contact_score = (6 if has_email else 0) + (3 if has_phone else 0) + (3 if has_linkedin else 0) + (3 if has_portfolio else 0)
+
+    # 2. Structure & Standard ATS Sections (0-15)
+    has_summary = bool(re.search(r"\b(summary|profile|objective|about)\b", lower))
+    has_exp = bool(re.search(r"\b(experience|employment|work history|career|internship)\b", lower))
+    has_skills_sec = bool(re.search(r"\b(skills|technologies|tech stack|competencies|tools)\b", lower))
+    has_edu = bool(re.search(r"\b(education|university|institute|b\.?tech|m\.?tech|bachelor|master|college)\b", lower))
+    has_proj = bool(re.search(r"\b(projects?|achievements?|certifications?|publications?)\b", lower))
+    struct_score = min(
+        15,
+        (3 if has_summary else 0)
+        + (4 if has_exp else 0)
+        + (4 if has_skills_sec else 0)
+        + (2 if has_edu else 0)
+        + (2 if has_proj else 0),
+    )
+
+    # 3. Impact Verbs & Quantified Metrics (0-25)
+    verbs_found = sorted({m.lower() for m in _ACTION_VERB_RE.findall(text)})
+    metrics_found = [m.strip() for m in _METRIC_RE.findall(text)]
+    verb_pts = min(12, len(verbs_found) * 2)
+    metric_pts = min(13, len(metrics_found) * 4 + (1 if len(metrics_found) >= 1 else 0)) if metrics_found else 0
+    impact_score = min(25, verb_pts + metric_pts)
+
+    # 4. Role & JD Keyword Alignment (0-35)
+    role = (target_role or prof.get("target_role") or "Software Engineer").strip()
+    jd_skills = _extract_jd_skills(f"{role} {jd}") if jd else []
+    if jd_skills:
+        matched_keywords = [s for s in jd_skills if s.lower() in cand_lower or re.search(r"(?<![A-Za-z0-9])" + re.escape(s.lower()) + r"(?![A-Za-z0-9])", lower)]
+        missing_keywords = [s for s in jd_skills if s not in matched_keywords]
+        jd_match_pct = round(100 * len(matched_keywords) / max(1, len(jd_skills)))
+        kw_score = min(35, round(35 * len(matched_keywords) / max(1, len(jd_skills))))
+    else:
+        matched_keywords = cand_skills[:12]
+        role_bench = _extract_jd_skills(role) or ["Python", "SQL", "Git", "System Design", "Docker", "REST"]
+        missing_keywords = [s for s in role_bench if s.lower() not in cand_lower]
+        jd_match_pct = min(100, round(100 * min(len(matched_keywords), 8) / 8)) if matched_keywords else 0
+        role_hits = sum(1 for tok in re.findall(r"[a-z0-9]{3,}", role.lower()) if tok in lower)
+        kw_score = min(35, len(matched_keywords) * 4 + min(7, role_hits * 3))
+
+    # 5. Formatting Cleanliness & Length (0-10)
+    words = len(re.findall(r"\S+", text))
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    has_error_marker = "automatic text extraction returned" in lower
+    if words < 40:
+        fmt_score = 2
+    else:
+        len_pts = 5 if 120 <= words <= 1100 else 3 if 50 <= words <= 1500 else 2
+        line_pts = 3 if len(lines) >= 8 else 1
+        clean_pts = 2 if not has_error_marker else 0
+        fmt_score = min(10, len_pts + line_pts + clean_pts)
+
+    overall_score = max(0, min(100, contact_score + struct_score + impact_score + kw_score + fmt_score))
+    grade = "A+" if overall_score >= 90 else "A" if overall_score >= 80 else "B" if overall_score >= 68 else "C" if overall_score >= 52 else "Needs Work"
+    verdict = (
+        "Interview-Ready ATS Standout"
+        if overall_score >= 82
+        else "Solid Fit — Add Targeted Gaps"
+        if overall_score >= 65
+        else "Needs Structure, Metrics & Keywords"
+    )
+
+    strengths: List[str] = []
+    improvements: List[str] = []
+    if contact_score >= 12:
+        strengths.append("Contact block & professional links (email/LinkedIn/GitHub) are ATS-complete.")
+    else:
+        improvements.append("Include email, phone number, LinkedIn URL, and GitHub/portfolio link in a clean single-line header.")
+
+    if struct_score >= 12:
+        strengths.append("Clear standard headings detected (Experience, Skills, Education, Projects).")
+    else:
+        missing_secs = [nm for flag, nm in ((has_summary, "Summary"), (has_exp, "Experience"), (has_skills_sec, "Skills"), (has_edu, "Education"), (has_proj, "Projects")) if not flag]
+        improvements.append(f"Add standard ATS section headings: {', '.join(missing_secs)}.")
+
+    if len(metrics_found) >= 2:
+        strengths.append(f"Includes {len(metrics_found)} measurable metric(s) and {len(verbs_found)} action verb(s).")
+    else:
+        improvements.append("Add quantified numbers to bullet points (e.g., latency % reduced, users served, requests/day, hours saved).")
+
+    if missing_keywords:
+        improvements.append(f"If you have hands-on experience with them, weave in JD/role keywords: {', '.join(missing_keywords[:6])}.")
+    elif matched_keywords:
+        strengths.append(f"Strong keyword overlap across {', '.join(matched_keywords[:6])}.")
+
+    if words < 120:
+        improvements.append(f"Resume is brief ({words} words); expand bullet achievements to 250–650 words in the Builder below.")
+
+    highlights = list(evidence.get("highlights") or [])
+    summary_suggestion = (
+        f"{role} skilled in {', '.join(cand_skills[:6]) or 'modern software delivery'}"
+        + (f" ({evidence.get('college')})" if evidence.get("college") else "")
+        + (f". Track record includes: {highlights[0][:140]}." if highlights else ".")
+    )
+    improved_bullets = [
+        f"[STAR Impact] {h}" for h in highlights[:2]
+    ] or [
+        f"[Add Proof] Quantify your core {cand_skills[0] if cand_skills else role} project with scale, speed, or user-outcome metrics."
+    ]
+
+    provider_label = "Deterministic ATS Scorer (Free No-Key Mode)"
+    if (gemini_api_key or "").strip() or (groq_api_key or "").strip():
+        llm_prompt = (
+            "Rewrite ONLY a 2-sentence ATS summary and 2 bullet suggestions strictly from these real resume facts without inventing metrics:\n"
+            f"Role: {role}\nSkills: {', '.join(cand_skills)}\nMissing JD Keywords: {', '.join(missing_keywords[:5])}\nResume:\n{text[:3000]}"
+        )
+        llm_out = None
+        if (groq_api_key or "").strip():
+            llm_out = _call_groq_chat("Be factual and concise.", [{"role": "user", "content": llm_prompt}], api_key=groq_api_key)
+            if llm_out:
+                provider_label = f"Groq ({llm_out['model']}) + ATS Audit"
+        if llm_out is None and (gemini_api_key or "").strip():
+            llm_out = _call_gemini_chat("Be factual and concise.", [{"role": "user", "content": llm_prompt}], api_key=gemini_api_key)
+            if llm_out:
+                provider_label = f"Gemini ({llm_out['model']}) + ATS Audit"
+        if llm_out and llm_out.get("reply"):
+            summary_suggestion = llm_out["reply"][:800]
+
+    return {
+        "overall_score": overall_score,
+        "grade": grade,
+        "ats_verdict": verdict,
+        "word_count": words,
+        "jd_match_pct": jd_match_pct,
+        "subscores": {
+            "contact": {"score": contact_score, "max": 15, "label": "Contact & Profiles", "tip": "Email, phone, LinkedIn, GitHub/portfolio"},
+            "structure": {"score": struct_score, "max": 15, "label": "ATS Sections & Structure", "tip": "Summary, Experience, Skills, Education, Projects"},
+            "impact": {"score": impact_score, "max": 25, "label": "Action Verbs & Metrics", "tip": f"{len(verbs_found)} verb(s), {len(metrics_found)} metric(s) found"},
+            "keywords": {"score": kw_score, "max": 35, "label": "Role & JD Keywords", "tip": f"{len(matched_keywords)} matched keyword(s)"},
+            "formatting": {"score": fmt_score, "max": 10, "label": "Formatting Cleanliness", "tip": f"{words} words, {len(lines)} clean lines"},
+        },
+        "matched_keywords": matched_keywords,
+        "missing_keywords": missing_keywords,
+        "strengths": strengths,
+        "improvements": improvements,
+        "summary_suggestion": summary_suggestion,
+        "improved_bullets": improved_bullets,
+        "provider": provider_label,
+    }
+
+
 def run_career_ai_agent(
     message: str,
     profile: Optional[Dict[str, Any]] = None,
@@ -801,6 +990,10 @@ def run_career_ai_agent(
             })
             tool_findings.append(f"URL inspection blocked or failed for {target_url}: {exc}")
 
+    wants_ats_score = (
+        not is_page_copilot
+        and any(k in lower for k in ("ats score", "resume score", "score my resume", "ats audit", "audit my resume"))
+    )
     wants_referrals = False if is_page_copilot else any(k in lower for k in ("referral", "refer ", "referrer", "insider", "alumni", "dm "))
     wants_hunt = (
         not is_page_copilot
@@ -808,7 +1001,11 @@ def run_career_ai_agent(
         and not urls
         and not wants_referrals
     )
-    wants_tailor = False if is_page_copilot else any(k in lower for k in ("tailor", "resume", "cv", "bullet", "cover letter", "gap", "rewrite"))
+    wants_tailor = (
+        not is_page_copilot
+        and not wants_ats_score
+        and any(k in lower for k in ("tailor", "resume", "cv", "bullet", "cover letter", "gap", "rewrite"))
+    )
     wants_research = (
         not is_page_copilot
         and any(k in lower for k in ("research", "salary", "ctc", "culture", "interview process", "compare", "web search"))
@@ -907,6 +1104,31 @@ def run_career_ai_agent(
             f"Missing Keywords: {', '.join(analysis['missing_skills']) or 'None flagged'}\n"
             f"Tailored Resume Bullets:\n- " + "\n- ".join(analysis["tailored_bullets"]) + "\n\n"
             f"Draft Application Letter:\n{analysis['cover_letter']}"
+        )
+
+    if wants_ats_score and not urls:
+        ats = score_resume_ats(
+            resume_text=str(prof.get("resume_text") or ""),
+            target_role=str(prof.get("target_role") or "Software Engineer"),
+            job_description=str((jobs[0].get("details") or {}).get("jd_snippet") or jobs[0].get("notes") or "") if jobs else "",
+            profile=prof,
+            gemini_api_key=gemini_api_key,
+            groq_api_key=groq_api_key,
+        )
+        actions["ats_audit"] = ats
+        tool_trace.append({
+            "agent": "ATS Resume Scorer",
+            "tool": "ats_scorer",
+            "status": "done",
+            "summary": f"Scored resume at {ats['overall_score']}/100 ({ats['grade']} — {ats['ats_verdict']}).",
+        })
+        tool_findings.append(
+            f"ATS Resume Audit: {ats['overall_score']}/100 (Grade {ats['grade']} — {ats['ats_verdict']})\n"
+            + "\n".join(f"• {v['label']}: {v['score']}/{v['max']} ({v['tip']})" for v in ats["subscores"].values())
+            + f"\nMatched Keywords: {', '.join(ats['matched_keywords']) or 'None'}\n"
+            + f"Missing Keywords: {', '.join(ats['missing_keywords']) or 'None'}\n"
+            + "Top Fixes:\n- "
+            + "\n- ".join(ats["improvements"] or ["Ready to export & apply!"])
         )
 
     if wants_research:

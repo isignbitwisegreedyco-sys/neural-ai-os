@@ -54,6 +54,15 @@ export function createDefaultBrowserState(overrides = {}) {
     connectedOrganizations: [],
     rememberedAccounts: [],
     lastSignedInSummary: null,
+    connectedPlugins: {
+      bookmarklet: true,
+      atsFeeds: true,
+      webhookUrl: "",
+      webhookEnabled: false,
+      webhookEvent: "job_match",
+      emailChannel: "gmail_compose",
+    },
+    atsBuilderDraft: null,
   };
 }
 
@@ -93,6 +102,11 @@ export function loadBrowserState(overrides = {}) {
       connectedOrganizations: Array.isArray(parsed.connectedOrganizations) ? parsed.connectedOrganizations : [],
       rememberedAccounts: Array.isArray(parsed.rememberedAccounts) ? parsed.rememberedAccounts : [],
       lastSignedInSummary: parsed.lastSignedInSummary || null,
+      connectedPlugins: {
+        ...base.connectedPlugins,
+        ...(parsed.connectedPlugins && typeof parsed.connectedPlugins === "object" ? parsed.connectedPlugins : {}),
+      },
+      atsBuilderDraft: parsed.atsBuilderDraft || null,
       companyBoards: Array.isArray(parsed.companyBoards) && parsed.companyBoards.length
         ? parsed.companyBoards
         : base.companyBoards,

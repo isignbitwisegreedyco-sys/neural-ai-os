@@ -197,6 +197,13 @@ export default function WorkspaceApp({
   welcomeBanner = "",
   onDismissWelcomeBanner,
   onOpenAuthModal,
+  connectedPlugins = {},
+  atsBuilderDraft = null,
+  onScoreResume,
+  onSaveAtsDraft,
+  onApplyBuiltResume,
+  onUpdatePlugins,
+  onTestBackendPlugins,
 }) {
   const [tab, setTab] = useState("command");
   const [commandPanel, setCommandPanel] = useState(initialPortalBot ? "portals" : "connect");
@@ -283,6 +290,14 @@ export default function WorkspaceApp({
         break;
       case "open-accounts":
         onOpenAuthModal?.();
+        break;
+      case "open-ats":
+        setTab("command");
+        setCommandPanel("ats");
+        break;
+      case "open-plugins":
+        setTab("command");
+        setCommandPanel("plugins");
         break;
       case "hunt-live":
         setTab("jobs");
@@ -632,6 +647,17 @@ export default function WorkspaceApp({
             onConnectOrganization={onConnectOrganization}
             onRemoveOrganization={onRemoveOrganization}
             onOpenAuthModal={onOpenAuthModal}
+            hasGeminiKey={hasGeminiKey}
+            hasGroqKey={hasGroqKey}
+            aiProviderPref={aiProviderPref}
+            onSaveAiKeys={onSaveAiKeys}
+            connectedPlugins={connectedPlugins}
+            atsBuilderDraft={atsBuilderDraft}
+            onScoreResume={onScoreResume}
+            onSaveAtsDraft={onSaveAtsDraft}
+            onApplyBuiltResume={onApplyBuiltResume}
+            onUpdatePlugins={onUpdatePlugins}
+            onTestBackendPlugins={onTestBackendPlugins}
           />
         )}
 
