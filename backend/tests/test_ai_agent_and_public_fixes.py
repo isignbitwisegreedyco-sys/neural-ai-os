@@ -374,6 +374,59 @@ class AiAgentAndPublicFixesTests(unittest.TestCase):
             self.assertEqual(st_empty, 200, bd_empty)
             self.assertEqual(bd_empty["actions"]["portal_kit"]["portal"], "naukri")
 
+    def test_connect_organization_autopilot_detects_ats_and_prepares_all_portal_kits(self):
+        with patch.dict(os.environ, {"SUPABASE_URL": "https://demo.supabase.co", "SUPABASE_ANON_KEY": "anon"}, clear=False):
+            import main
+
+            mock_gh_jobs = [
+                {
+                    "title": "Senior Backend Engineer",
+                    "company": "Stripe",
+                    "location": "Bengaluru / Remote",
+                    "source": "Company Portal (Greenhouse)",
+                    "source_url": "https://boards.greenhouse.io/stripe/jobs/777",
+                    "snippet": "Build distributed Python, FastAPI, PostgreSQL, Docker APIs.",
+                    "contact_email": "",
+                    "posted_at": "2026-12-17T18:00:00Z",
+                    "posted_ts": 1797530400.0,
+                    "freshness_label": "Fresh · Just now",
+                }
+            ]
+            with patch("agents.career_ai_agent.fetch_greenhouse_jobs", return_value=mock_gh_jobs), \
+                 patch("agents.career_ai_agent.fetch_lever_jobs", return_value=[]), \
+                 patch("agents.career_ai_agent.fetch_ashby_jobs", return_value=[]), \
+                 patch(
+                     "agents.career_ai_agent.find_company_referrers",
+                     return_value=[{"company": "Stripe", "name": "Priya at Stripe", "email": "", "profile_or_post_url": "https://linkedin.com/in/priya", "reason": "IIT Alumni"}],
+                 ):
+                st, body, _ = _asgi_request(
+                    main.app,
+                    "POST",
+                    "/api/ai/connect-organization",
+                    json_body={
+                        "organization": "Stripe",
+                        "target_role": "Backend Engineer",
+                        "target_location": "India & Remote",
+                        "profile": {
+                            "candidate_name": "Ankush Sharma",
+                            "skills_summary": "Python, FastAPI, PostgreSQL",
+                            "college": "IIT Kanpur",
+                            "resume_text": "Built distributed Python FastAPI services.",
+                        },
+                    },
+                )
+            self.assertEqual(st, 200, body)
+            self.assertEqual(body["organization"], "Stripe")
+            self.assertEqual(body["resolved_provider"], "greenhouse")
+            self.assertEqual(body["live_jobs_count"], 1)
+            self.assertEqual(len(body["jobs"]), 1)
+            self.assertIn("application_email", body["jobs"][0]["details"])
+            self.assertIn("workday", body["portal_kits"])
+            self.assertIn("naukri", body["portal_kits"])
+            self.assertIn("linkedin", body["portal_kits"])
+            self.assertIn("myworkdayjobs.com", body["portal_links"]["workday"])
+            self.assertIn("linkedin.com", body["portal_links"]["linkedin_people"])
+
 
 if __name__ == "__main__":
     unittest.main()

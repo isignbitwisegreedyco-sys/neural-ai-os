@@ -191,9 +191,15 @@ export default function WorkspaceApp({
   onTogglePortalSession,
   initialPortalBot = "",
   onOpenUrlInBrowser,
+  connectedOrganizations = [],
+  onConnectOrganization,
+  onRemoveOrganization,
+  welcomeBanner = "",
+  onDismissWelcomeBanner,
+  onOpenAuthModal,
 }) {
   const [tab, setTab] = useState("command");
-  const [commandPanel, setCommandPanel] = useState(initialPortalBot ? "portals" : "portals");
+  const [commandPanel, setCommandPanel] = useState(initialPortalBot ? "portals" : "connect");
   const [allActionsOpen, setAllActionsOpen] = useState(false);
   const [botDockOpen, setBotDockOpen] = useState(Boolean(initialPortalBot));
   const [activePortalBot, setActivePortalBot] = useState(initialPortalBot || "hopin");
@@ -271,6 +277,13 @@ export default function WorkspaceApp({
 
   const handleSelectUnifiedAction = async (actionId, customText = "") => {
     switch (actionId) {
+      case "connect-org":
+        setTab("command");
+        setCommandPanel("connect");
+        break;
+      case "open-accounts":
+        onOpenAuthModal?.();
+        break;
       case "hunt-live":
         setTab("jobs");
         await onRunGlobalJobHunter?.();
@@ -499,8 +512,9 @@ export default function WorkspaceApp({
               <RefreshCw className="h-4 w-4" />
             </button>
             <button
-              onClick={() => setTab("jobs")}
-              className="hidden sm:inline-flex items-center gap-2 pl-2 pr-3 py-1 rounded-full bg-slate-100 hover:bg-slate-200/80 text-xs font-semibold transition"
+              onClick={() => (onOpenAuthModal ? onOpenAuthModal() : setTab("jobs"))}
+              title="Connected Accounts & Remembered Profiles"
+              className="hidden sm:inline-flex items-center gap-2 pl-2 pr-3 py-1 rounded-full bg-slate-100 hover:bg-slate-200/80 text-xs font-semibold transition cursor-pointer"
             >
               <span className="h-6 w-6 rounded-full bg-gradient-to-br from-[#0F172A] to-[#1E1B4B] text-white flex items-center justify-center text-[11px] font-bold">
                 {(user?.name || "U").slice(0, 1).toUpperCase()}
@@ -540,6 +554,19 @@ export default function WorkspaceApp({
       </header>
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+        {welcomeBanner && (
+          <div className="mb-4 px-4 py-3 rounded-2xl bg-indigo-950 text-white text-xs font-medium flex items-center justify-between gap-2 fade-up shadow-md border border-indigo-800/80">
+            <span className="inline-flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-emerald-400 shrink-0" />
+              <span>{welcomeBanner}</span>
+            </span>
+            {onDismissWelcomeBanner && (
+              <button onClick={onDismissWelcomeBanner} className="text-indigo-200 hover:text-white">
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        )}
         {apiError && (
           <div className="mb-4 px-4 py-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-medium flex items-center justify-between gap-2 fade-up">
             <span className="inline-flex items-center gap-2">
@@ -600,6 +627,11 @@ export default function WorkspaceApp({
               setTab("browser");
               onOpenUrlInBrowser?.(url);
             }}
+            connectedOrganizations={connectedOrganizations}
+            user={user}
+            onConnectOrganization={onConnectOrganization}
+            onRemoveOrganization={onRemoveOrganization}
+            onOpenAuthModal={onOpenAuthModal}
           />
         )}
 

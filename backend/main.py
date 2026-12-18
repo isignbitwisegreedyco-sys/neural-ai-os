@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from agents import custom_plugins
 from agents.browser_agent import browse_webpage, fill_form_on_webpage, list_browser_sessions, web_search
-from agents.career_ai_agent import analyze_job_vs_resume, inspect_public_url, run_career_ai_agent
+from agents.career_ai_agent import analyze_job_vs_resume, connect_organization_autopilot, inspect_public_url, run_career_ai_agent
 from agents.code_studio import list_workspace_files, run_python_sandbox
 from agents.discovery_sources import find_company_referrers, run_public_job_hunt
 from agents.email_sender import send_ready_email
@@ -1351,6 +1351,15 @@ class TailorJobRequest(BaseModel):
     profile: Dict[str, Any] = Field(default_factory=dict)
 
 
+class ConnectOrganizationRequest(BaseModel):
+    organization: str = Field(..., min_length=1, max_length=160)
+    career_url: str = Field(default="", max_length=1000)
+    target_role: str = Field(default="", max_length=160)
+    target_location: str = Field(default="", max_length=160)
+    profile: Dict[str, Any] = Field(default_factory=dict)
+    max_results: int = Field(default=6, ge=1, le=12)
+
+
 @app.post("/api/jobs/parse-resume")
 async def parse_uploaded_resume_stateless(file: UploadFile = File(...)) -> Dict[str, Any]:
     """Extract PDF/DOCX/TXT resume text and structured autofill fields in memory without server storage."""
@@ -1443,6 +1452,22 @@ async def tailor_job_stateless(payload: TailorJobRequest) -> Dict[str, Any]:
         )
 
     return await run_in_threadpool(_run)
+
+
+@app.post("/api/ai/connect-organization")
+async def connect_organization_stateless(payload: ConnectOrganizationRequest) -> Dict[str, Any]:
+    """Connect an organization/company URL or name, detect ATS boards, and return 1-click automation bundles."""
+    from starlette.concurrency import run_in_threadpool
+
+    return await run_in_threadpool(
+        connect_organization_autopilot,
+        organization=payload.organization,
+        career_url=payload.career_url,
+        target_role=payload.target_role,
+        target_location=payload.target_location,
+        profile=payload.profile,
+        max_results=payload.max_results,
+    )
 
 
 @app.post("/api/ai/search")

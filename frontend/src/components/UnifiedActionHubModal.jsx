@@ -52,6 +52,22 @@ export default function UnifiedActionHubModal({
   const allActions = useMemo(
     () => [
       {
+        id: "connect-org",
+        category: "portals",
+        title: "1-Click Connect Organization & Automate (Razorpay / Stripe / Cisco)",
+        desc: "Connect any company or ATS URL, auto-discover live roles & prepare all portal outreach packs.",
+        badge: "1-Click Org",
+        icon: Sparkles,
+      },
+      {
+        id: "open-accounts",
+        category: "bots",
+        title: "Sign In & Connect Major Accounts (Google / LinkedIn / GitHub / Magic Link)",
+        desc: "Switch or connect remembered accounts and merge your Express Pass & Memory across visits.",
+        badge: "Accounts & Sync",
+        icon: UserPlus,
+      },
+      {
         id: "hunt-live",
         category: "pipeline",
         title: "Hopin Express: Hunt Fresh ATS Jobs + Drafts",

@@ -1,6 +1,7 @@
 """Hybrid Multi-Agent Career AI Engine: Real Tool Execution + Ephemeral Free-Tier LLM (Gemini / Groq)."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import html
 import json
@@ -12,7 +13,13 @@ import urllib.request
 from typing import Any, Dict, List, Optional, Sequence
 
 from agents.browser_agent import _SAFE_OPENER, _fallback_http_browse, validate_public_http_url, web_search
-from agents.discovery_sources import find_company_referrers, run_public_job_hunt
+from agents.discovery_sources import (
+    fetch_ashby_jobs,
+    fetch_greenhouse_jobs,
+    fetch_lever_jobs,
+    find_company_referrers,
+    run_public_job_hunt,
+)
 from agents.resume_matcher import (
     KNOWN_SKILLS,
     build_tailored_application_email,
@@ -446,6 +453,210 @@ def build_portal_bot_kit(
             f"Hopin Express Apply Pack ({comp} · {role}):\n"
             f"• Apply Email Subject: {app_email['subject']}\n\n{app_email['body']}\n\n"
             f"• Paired Insider Note:\n{ref_draft['body']}"
+        ),
+    }
+
+
+def _resolve_ats_from_url(career_url: str) -> tuple[str, str]:
+    clean = sanitize_http_url(career_url)
+    if not clean:
+        return "", ""
+    m = re.search(
+        r"https?://(?:boards\.greenhouse\.io|job-boards\.greenhouse\.io)/([A-Za-z0-9_-]+)",
+        clean,
+        re.IGNORECASE,
+    )
+    if m:
+        return "greenhouse", m.group(1)
+    m = re.search(r"https?://jobs\.lever\.co/([A-Za-z0-9_-]+)", clean, re.IGNORECASE)
+    if m:
+        return "lever", m.group(1)
+    m = re.search(r"https?://jobs\.ashbyhq\.com/([A-Za-z0-9_-]+)", clean, re.IGNORECASE)
+    if m:
+        return "ashby", m.group(1)
+    return "", ""
+
+
+def connect_organization_autopilot(
+    organization: str,
+    career_url: str = "",
+    target_role: str = "",
+    target_location: str = "",
+    profile: Optional[Dict[str, Any]] = None,
+    max_results: int = 6,
+) -> Dict[str, Any]:
+    """Connect an organization/company once, auto-discover ATS/portals, and prepare 1-click outreach."""
+    prof = dict(profile or {})
+    org = (organization or "").strip()
+    if not org and career_url:
+        host = urllib.parse.urlparse(sanitize_http_url(career_url)).netloc
+        org = (host.split(".")[0] if host else "").replace("-", " ").title()
+    org = org or "Target Organization"
+
+    role = (target_role or prof.get("target_role") or "Software Engineer").strip() or "Software Engineer"
+    loc = (target_location or prof.get("target_location") or "India & Remote").strip() or "India & Remote"
+    raw_skills = prof.get("skills") or [
+        s.strip() for s in str(prof.get("skills_summary") or "").split(",") if s.strip()
+    ]
+    evidence = parse_resume_evidence(
+        str(prof.get("resume_text") or ""),
+        skills=list(raw_skills),
+        college_hint=str(prof.get("college") or ""),
+    )
+    skills = list(evidence.get("skills") or raw_skills)
+    cand_ctx = {
+        "candidate_name": str(prof.get("candidate_name") or "Candidate").strip() or "Candidate",
+        "candidate_email": str(prof.get("candidate_email") or "").strip(),
+        "target_role": role,
+        "target_location": loc,
+        "india_priority": bool(prof.get("india_priority", True)),
+        "work_authorization": str(prof.get("work_authorization") or "Open to India, remote, or visa-sponsored roles"),
+        "availability": str(prof.get("availability") or "Immediate"),
+        "skills": skills,
+    }
+
+    resolved_provider, resolved_slug = _resolve_ats_from_url(career_url)
+    compact = re.sub(r"[^a-z0-9]", "", org.lower())
+    hyphen = re.sub(r"[^a-z0-9]+", "-", org.lower()).strip("-")
+    known_aliases = {
+        "razorpay": ("greenhouse", "razorpaysoftwareprivatelimited"),
+        "groww": ("greenhouse", "groww"),
+        "meesho": ("lever", "meesho"),
+        "cred": ("lever", "cred"),
+        "chargebee": ("lever", "chargebee"),
+        "atlassian": ("lever", "atlassian"),
+    }
+    if not resolved_provider and compact in known_aliases:
+        resolved_provider, resolved_slug = known_aliases[compact]
+
+    slug_candidates = [s for s in dict.fromkeys([resolved_slug, compact, hyphen]) if s]
+    discovered_raw: List[Dict[str, Any]] = []
+
+    if resolved_provider and resolved_slug:
+        if resolved_provider == "greenhouse":
+            discovered_raw = fetch_greenhouse_jobs(resolved_slug, role, limit=max_results, company_name=org)
+        elif resolved_provider == "lever":
+            discovered_raw = fetch_lever_jobs(resolved_slug, role, limit=max_results, company_name=org)
+        elif resolved_provider == "ashby":
+            discovered_raw = fetch_ashby_jobs(resolved_slug, role, limit=max_results, company_name=org)
+
+    if not discovered_raw and slug_candidates:
+        probes = []
+        for s in slug_candidates[:2]:
+            probes.append(("greenhouse", s, fetch_greenhouse_jobs))
+            probes.append(("lever", s, fetch_lever_jobs))
+            probes.append(("ashby", s, fetch_ashby_jobs))
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            futures = [(prov, sl, pool.submit(fn, sl, role, max_results, org)) for prov, sl, fn in probes]
+            for prov, sl, fut in futures:
+                try:
+                    rows = fut.result(timeout=5)
+                except Exception:
+                    rows = []
+                if rows:
+                    discovered_raw = rows
+                    resolved_provider = prov
+                    resolved_slug = sl
+                    break
+
+    page_preview = None
+    clean_career_url = sanitize_http_url(career_url)
+    if clean_career_url and not discovered_raw:
+        try:
+            page_preview = inspect_public_url(clean_career_url)
+        except Exception:
+            page_preview = None
+
+    try:
+        leads = find_company_referrers(org, target_role=role, college=str(evidence.get("college") or prof.get("college") or ""), max_results=3)
+    except Exception:
+        leads = []
+    if not leads:
+        leads = [{
+            "company": org,
+            "name": f"{org} Insider / Team Lead",
+            "role": f"Employee at {org}",
+            "email": "",
+            "profile_or_post_url": "https://www.linkedin.com/search/results/people/?keywords=" + urllib.parse.quote(f"{org} {role}"),
+            "reason": "Direct company referral outreach",
+        }]
+
+    prepared_jobs: List[Dict[str, Any]] = []
+    for raw in discovered_raw[:max_results]:
+        scored = score_opportunity(raw, cand_ctx, evidence)
+        app_email = build_tailored_application_email(scored, cand_ctx, evidence)
+        ref_drafts = [build_tailored_referral_message(scored, ld, cand_ctx, evidence) for ld in leads]
+        seed_id = hashlib.sha1(f"{raw.get('source_url','')}|{org}|{raw['title']}".encode("utf-8")).hexdigest()[:12]
+        prepared_jobs.append({
+            "id": f"org-{seed_id}",
+            "title": scored["title"],
+            "company": org,
+            "location": scored.get("location") or loc,
+            "source": raw.get("source") or f"{org} Career Portal",
+            "source_url": raw.get("source_url") or clean_career_url,
+            "contact_email": raw.get("contact_email") or "",
+            "status": "ready_to_send",
+            "match_score": scored["match_score"],
+            "eligibility": scored["eligibility"],
+            "matched_skills": scored["matched_skills"],
+            "freshness_label": raw.get("freshness_label") or "Connected Portal",
+            "posted_ts": raw.get("posted_ts") or 0,
+            "notes": " · ".join(scored.get("reasons") or []) + (f" | {str(raw.get('snippet') or '')[:220]}" if raw.get("snippet") else ""),
+            "details": {
+                "source": raw.get("source") or f"{org} Career Portal",
+                "matched_skills": scored["matched_skills"],
+                "freshness_label": raw.get("freshness_label") or "Connected Portal",
+                "posted_ts": raw.get("posted_ts") or 0,
+                "jd_snippet": str(raw.get("snippet") or "")[:6000],
+                "application_email": app_email,
+                "referral_leads": leads,
+                "referral_draft": ref_drafts[0] if ref_drafts else None,
+                "referral_drafts": ref_drafts,
+            },
+        })
+
+    if not clean_career_url:
+        if resolved_provider == "greenhouse" and resolved_slug:
+            clean_career_url = f"https://boards.greenhouse.io/{resolved_slug}"
+        elif resolved_provider == "lever" and resolved_slug:
+            clean_career_url = f"https://jobs.lever.co/{resolved_slug}"
+        elif resolved_provider == "ashby" and resolved_slug:
+            clean_career_url = f"https://jobs.ashbyhq.com/{resolved_slug}"
+
+    portal_kits = {
+        pm: build_portal_bot_kit(pm, prof, company_hint=org, jobs=prepared_jobs)
+        for pm in ("hopin", "workday", "naukri", "linkedin")
+    }
+    def _g(q: str) -> str:
+        return "https://www.google.com/search?q=" + urllib.parse.quote(q)
+
+    portal_links = {
+        "career_portal": clean_career_url or _g(f'"{org}" careers jobs "{role}"'),
+        "ats_xray": _g(f'(site:boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.ashbyhq.com) "{org}" "{role}"'),
+        "workday": _g(f'site:myworkdayjobs.com "{org}" "{role}"'),
+        "naukri": _g(f'site:naukri.com "{org}" "{role}"'),
+        "linkedin_people": f"https://www.linkedin.com/search/results/people/?keywords={urllib.parse.quote((org + ' ' + role + (' ' + str(evidence.get('college') or '') if evidence.get('college') else '')).strip())}",
+        "linkedin_jobs": f"https://www.linkedin.com/jobs/search/?keywords={urllib.parse.quote(f'{org} {role}')}&location={urllib.parse.quote(loc)}",
+    }
+
+    return {
+        "organization": org,
+        "resolved_provider": resolved_provider or ("custom_url" if clean_career_url else "portal_search"),
+        "resolved_slug": resolved_slug or hyphen,
+        "career_portal_url": portal_links["career_portal"],
+        "live_jobs_count": len(prepared_jobs),
+        "jobs": prepared_jobs,
+        "referrer_leads": leads,
+        "portal_links": portal_links,
+        "portal_kits": portal_kits,
+        "page_preview": {
+            "page_title": page_preview.get("page_title", ""),
+            "cleanText": str(page_preview.get("cleanText") or "")[:600],
+            "fields_count": len(page_preview.get("fields") or []),
+        } if page_preview else None,
+        "summary": (
+            f"Connected {org} ({resolved_provider or 'Portal Search'}): discovered {len(prepared_jobs)} live matching role(s), "
+            f"{len(leads)} referral lead(s), and generated 1-click Hopin/Workday/Naukri/LinkedIn packs."
         ),
     }
 

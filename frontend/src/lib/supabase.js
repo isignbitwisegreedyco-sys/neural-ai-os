@@ -16,9 +16,20 @@ function buildClient(url, anonKey) {
 
 export let isSupabaseConfigured = Boolean(ENV_URL && ENV_ANON_KEY);
 export let supabase = buildClient(ENV_URL, ENV_ANON_KEY);
+let activeSupabaseUrl = ENV_URL;
+let activeSupabaseAnonKey = ENV_ANON_KEY;
 
 let initPromise = null;
 const configListeners = new Set();
+
+export function getSupabaseProjectRef() {
+  try {
+    const host = new URL(activeSupabaseUrl).hostname;
+    return host.split(".")[0] || "";
+  } catch {
+    return "";
+  }
+}
 
 export function onSupabaseConfigured(listener) {
   configListeners.add(listener);
@@ -48,7 +59,9 @@ export async function ensureSupabaseReady(apiBase = "") {
         }
         const cfg = await res.json();
         if (cfg?.configured && cfg?.supabase_url && cfg?.supabase_anon_key) {
-          supabase = buildClient(String(cfg.supabase_url).trim(), String(cfg.supabase_anon_key).trim());
+          activeSupabaseUrl = String(cfg.supabase_url).trim();
+          activeSupabaseAnonKey = String(cfg.supabase_anon_key).trim();
+          supabase = buildClient(activeSupabaseUrl, activeSupabaseAnonKey);
           isSupabaseConfigured = Boolean(supabase);
           if (isSupabaseConfigured) {
             configListeners.forEach((fn) => {
@@ -105,6 +118,54 @@ export async function signInWithEmail({ email, password }) {
     throw new Error("Cloud account sync is unavailable on this host. Use Free Workspace (No Sign-Up) instead.");
   }
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  if (error) throw error;
+  return data;
+}
+
+export async function fetchAuthProviderSettings() {
+  await ensureSupabaseReady();
+  if (!activeSupabaseUrl || !activeSupabaseAnonKey) return null;
+  try {
+    const res = await fetch(`${activeSupabaseUrl}/auth/v1/settings`, {
+      headers: { apikey: activeSupabaseAnonKey },
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data?.external || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function signInWithMagicLink({ email }) {
+  if (!supabase) await ensureSupabaseReady();
+  if (!supabase) {
+    throw new Error("Cloud account sync is unavailable on this host. Use Free Workspace (No Sign-Up) instead.");
+  }
+  const redirectUrl = typeof window !== "undefined" ? window.location.origin : undefined;
+  const { data, error } = await supabase.auth.signInWithOtp({
+    email,
+    options: {
+      ...(redirectUrl ? { emailRedirectTo: redirectUrl } : {}),
+      shouldCreateUser: true,
+    },
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function signInWithOAuthProvider(provider) {
+  if (!supabase) await ensureSupabaseReady();
+  if (!supabase) {
+    throw new Error("Cloud account sync is unavailable on this host. Use Free Workspace (No Sign-Up) instead.");
+  }
+  const redirectUrl = typeof window !== "undefined" ? window.location.origin : undefined;
+  const { data, error } = await supabase.auth.signInWithOAuth({
+    provider,
+    options: {
+      ...(redirectUrl ? { redirectTo: redirectUrl } : {}),
+    },
+  });
   if (error) throw error;
   return data;
 }

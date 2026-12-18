@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from "react";
 import PortalAutofillPanel from "./PortalAutofillPanel";
 import PortalBotsHub from "./PortalBotsHub";
+import OrgConnectAutomateHub from "./OrgConnectAutomateHub";
 import {
   Bot,
   Briefcase,
+  Building2,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -83,11 +85,16 @@ export default function CommandCenterTab({
   activePortalBot = "hopin",
   onChangePortalBot,
   onOpenUrlInBrowser,
+  connectedOrganizations = [],
+  user = null,
+  onConnectOrganization,
+  onRemoveOrganization,
+  onOpenAuthModal,
 }) {
   const [wish, setWish] = useState("");
   const [runningWish, setRunningWish] = useState(false);
   const [lastResult, setLastResult] = useState(null);
-  const [localPanel, setLocalPanel] = useState("radar");
+  const [localPanel, setLocalPanel] = useState("connect");
   const panel = controlledPanel || localPanel;
   const setPanel = (p) => {
     setLocalPanel(p);
@@ -459,9 +466,48 @@ export default function CommandCenterTab({
         </div>
       </section>
 
+      {/* Need-Based Explore Everything From One Point Strip */}
+      <section className="surface-card rounded-3xl p-4 sm:p-5 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-extrabold tracking-tight text-[#0F172A] flex items-center gap-1.5">
+            <Sparkles className="h-3.5 w-3.5 text-emerald-600" /> Explore Everything From One Spot — Pick Your Goal:
+          </span>
+          {onOpenAllActions && (
+            <button
+              type="button"
+              onClick={onOpenAllActions}
+              className="text-[11px] font-bold text-indigo-700 hover:underline"
+            >
+              Search All 20 Actions (⌘K) →
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-left text-xs">
+          {[
+            { label: "Connect Orgs", sub: "1-Click Automate", action: () => setPanel("connect") },
+            { label: "Portal Bots", sub: "Hopin·Workday·Naukri·IN", action: () => setPanel("portals") },
+            { label: "Ready Drafts", sub: `${jobs.length} Roles Queued`, action: () => onNavigateTab?.("jobs") },
+            { label: "Auto-Fill Vault", sub: "Workday+ATS Bookmarklet", action: () => setPanel("autofill") },
+            { label: "Interview & Deck", sub: "Coach + 5-Slide Pitch", action: () => setPanel("interview") },
+            { label: "Accounts & Sync", sub: user?.name || "Remember Me", action: () => onOpenAuthModal?.() },
+          ].map((tile) => (
+            <button
+              key={tile.label}
+              type="button"
+              onClick={tile.action}
+              className="p-2.5 rounded-2xl bg-slate-50 hover:bg-[#0F172A] hover:text-white border border-slate-200 transition group cursor-pointer"
+            >
+              <div className="font-extrabold text-[11px] truncate">{tile.label}</div>
+              <div className="text-[10px] text-slate-500 group-hover:text-emerald-300 truncate">{tile.sub}</div>
+            </button>
+          ))}
+        </div>
+      </section>
+
       {/* Sub-Panel Switcher */}
       <div className="flex flex-wrap items-center gap-2 border-b border-stone-200 pb-3">
         {[
+          { id: "connect", label: `Connect Orgs & Autopilot (${connectedOrganizations.length})`, icon: Building2 },
           { id: "portals", label: "Hopin · Workday · Naukri · LinkedIn", icon: Bot },
           { id: "radar", label: "Radar & Paste-Post Parser", icon: Radar },
           { id: "sources", label: `Multi-Portal Boards (${enabledBoardsCount}/${companyBoards.length})`, icon: Briefcase },
@@ -488,6 +534,32 @@ export default function CommandCenterTab({
           );
         })}
       </div>
+
+      {/* PANEL -1: SINGLE-CLICK ORGANIZATION & PORTAL AUTOPILOT */}
+      {panel === "connect" && (
+        <OrgConnectAutomateHub
+          profile={profile}
+          applicationVault={applicationVault}
+          portalSessions={portalSessions}
+          connectedOrganizations={connectedOrganizations}
+          user={user}
+          onConnectOrganization={onConnectOrganization}
+          onRemoveOrganization={onRemoveOrganization}
+          onTogglePortalSession={onTogglePortalSession}
+          onOpenPipeline={() => onNavigateTab?.("jobs")}
+          onOpenAutofillVault={() => setPanel("autofill")}
+          onLaunchInterviewAndDeck={(comp) => {
+            const sess = generateInterviewSession(profile?.target_role, comp, profile);
+            const deck = generatePitchDeck(profile?.target_role, comp, profile);
+            onSetInterviewSession?.(sess);
+            onSetPitchDeck?.(deck);
+            setPanel("interview");
+          }}
+          onOpenUrlInBrowser={onOpenUrlInBrowser}
+          onOpenAuthModal={onOpenAuthModal}
+          onOpenBotDock={onOpenBotDock}
+        />
+      )}
 
       {/* FEATURED PORTAL BOTS HUB (HOPIN · WORKDAY · NAUKRI · LINKEDIN) */}
       {panel === "portals" && (

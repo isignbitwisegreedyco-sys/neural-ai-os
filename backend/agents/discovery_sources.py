@@ -217,6 +217,49 @@ def fetch_lever_jobs(company_slug: str, role_filter: str = "", limit: int = 8, c
     return results[:limit]
 
 
+def fetch_ashby_jobs(company_slug: str, role_filter: str = "", limit: int = 8, company_name: str = "") -> List[Dict[str, Any]]:
+    """Fetch public job listings from Ashby's public posting API, sorted newest first."""
+    slug = (company_slug or "").strip()
+    if not _SAFE_SLUG_RE.match(slug):
+        return []
+    url = f"https://api.ashbyhq.com/posting-api/job-board/{slug}"
+    req = urllib.request.Request(url, headers={"User-Agent": "NeuralAIOS/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=4) as resp:
+            if resp.status != 200:
+                return []
+            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception:
+        return []
+
+    label_company = (company_name or "").strip() or slug.replace("-", " ").title()
+    results: List[Dict[str, Any]] = []
+    for item in payload.get("jobs") or []:
+        title = str(item.get("title") or "").strip()
+        loc = str(item.get("location") or "Any location").strip()
+        job_url = sanitize_http_url(str(item.get("jobUrl") or item.get("applyUrl") or ""))
+        raw_desc = str(item.get("descriptionPlain") or item.get("descriptionHtml") or "")
+        desc = re.sub(r"<[^>]+>", " ", html.unescape(raw_desc))
+        snippet = re.sub(r"\s+", " ", desc).strip()[:6000]
+        if not title or not _matches_role(f"{title} {snippet}", role_filter):
+            continue
+        fresh_label, posted_ts, posted_at = _format_freshness(item.get("publishedAt"))
+        results.append({
+            "title": title[:160],
+            "company": label_company,
+            "location": loc,
+            "source": "Company Portal (Ashby)",
+            "source_url": job_url,
+            "snippet": snippet,
+            "contact_email": (extract_public_emails(snippet) or [""])[0],
+            "posted_at": posted_at,
+            "posted_ts": posted_ts,
+            "freshness_label": fresh_label,
+        })
+    results.sort(key=lambda r: r.get("posted_ts", 0.0), reverse=True)
+    return results[:limit]
+
+
 def fetch_remotive_jobs(role_filter: str = "", limit: int = 8) -> List[Dict[str, Any]]:
     """Fetch public remote job postings from Remotive's zero-key API, newest first."""
     qs = urllib.parse.urlencode({"limit": 40, **({"search": role_filter.strip()} if role_filter.strip() and role_filter.strip().lower() not in _GENERIC_ROLES else {})})

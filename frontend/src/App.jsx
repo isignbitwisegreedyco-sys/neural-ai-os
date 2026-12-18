@@ -15,6 +15,7 @@ import {
   extractProfileFieldsFromText,
   extractSkillsFromText,
   loadBrowserState,
+  mergeRememberedAccount,
   saveBrowserState,
 } from "./lib/browserWorkspace";
 import {
@@ -82,6 +83,7 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [authModal, setAuthModal] = useState(null);
   const [initialPortalBot, setInitialPortalBot] = useState("");
+  const [welcomeBanner, setWelcomeBanner] = useState("");
   const [cloudAuthReady, setCloudAuthReady] = useState(isSupabaseConfigured);
   const [apiError, setApiError] = useState("");
   const [browserState, setBrowserState] = useState(() => loadBrowserState());
@@ -187,6 +189,19 @@ export default function App() {
           return;
         }
         const nextUser = userFromSupabaseSession(session);
+        const provName = session?.user?.app_metadata?.provider || "Cloud";
+        setBrowserState((prev) => ({
+          ...prev,
+          rememberedAccounts: mergeRememberedAccount(prev.rememberedAccounts, {
+            name: nextUser.name,
+            email: nextUser.email,
+            authProvider: "supabase",
+            providerLabel: provName.replace("_oidc", "").replace(/^./, (c) => c.toUpperCase()),
+            target_role: nextUser.target_role,
+            jobsCount: (prev.jobs || []).length,
+            orgsCount: (prev.connectedOrganizations || []).length,
+          }),
+        }));
         setUser((prev) => {
           if (prev && prev.id === nextUser.id && prev.accessToken === nextUser.accessToken) return prev;
           return nextUser;
@@ -373,25 +388,46 @@ export default function App() {
   }, [activeUserId]);
 
   const handleLaunchBrowserWorkspace = (overrides = {}) => {
+    const nextProfile = {
+      ...browserState.profile,
+      ...(overrides.name && overrides.name !== "Guest Builder" ? { candidate_name: overrides.name } : {}),
+      ...(overrides.email ? { candidate_email: overrides.email } : {}),
+      ...(overrides.target_role ? { target_role: overrides.target_role } : {}),
+    };
+    const nextJobsCount = (browserState.jobs || []).length;
+    const nextOrgsCount = (browserState.connectedOrganizations || []).length;
     const merged = {
       ...browserState,
-      profile: {
-        ...browserState.profile,
-        ...(overrides.name ? { candidate_name: overrides.name } : {}),
-        ...(overrides.email ? { candidate_email: overrides.email } : {}),
-        ...(overrides.target_role ? { target_role: overrides.target_role } : {}),
-      },
+      profile: nextProfile,
+      rememberedAccounts: mergeRememberedAccount(browserState.rememberedAccounts, {
+        name: nextProfile.candidate_name || "Guest Builder",
+        email: nextProfile.candidate_email || "",
+        authProvider: "browser",
+        providerLabel: overrides.providerLabel || "Free Workspace",
+        target_role: nextProfile.target_role,
+        jobsCount: nextJobsCount,
+        orgsCount: nextOrgsCount,
+      }),
     };
     setBrowserState(merged);
     syncFromBrowserState(merged);
     setInitialPortalBot(overrides.initialPortalBot || "");
+    const returningName =
+      nextProfile.candidate_name && nextProfile.candidate_name !== "Guest Builder" ? nextProfile.candidate_name : "";
+    if (returningName && (nextJobsCount > 0 || nextOrgsCount > 0 || nextProfile.resume_filename)) {
+      setWelcomeBanner(
+        `Welcome back, ${returningName}! Remembered ${nextJobsCount} role(s), ${nextOrgsCount} connected org(s)${
+          nextProfile.resume_filename ? `, and resume ${nextProfile.resume_filename}` : ""
+        }.`
+      );
+    }
     setUser({
       id: "browser-guest",
-      name: merged.profile.candidate_name || "Guest Builder",
-      email: merged.profile.candidate_email || "",
+      name: nextProfile.candidate_name || "Guest Builder",
+      email: nextProfile.candidate_email || "",
       authProvider: "browser",
-      target_role: merged.profile.target_role,
-      target_location: merged.profile.target_location,
+      target_role: nextProfile.target_role,
+      target_location: nextProfile.target_location,
     });
     setAuthModal(null);
   };
@@ -406,22 +442,67 @@ export default function App() {
     }
     if (account.authProvider === "supabase" && account.accessToken) {
       const existing = await apiFetch("/api/cloud/profile", { accessToken: account.accessToken });
+      const localProf = browserState.profile || {};
+      const localSkills = localProf.skills_summary || "";
       if (!existing?.profile) {
         await apiFetch("/api/cloud/profile", {
           method: "PUT",
           accessToken: account.accessToken,
           body: JSON.stringify({
-            display_name: account.name,
+            display_name: (localProf.candidate_name && localProf.candidate_name !== "Guest Builder" ? localProf.candidate_name : account.name),
             profile_json: {
-              candidate_email: account.email,
-              target_role: account.target_role || "Any Role",
-              target_location: account.target_location || "India & Worldwide / Remote",
-              india_priority: true,
+              candidate_email: localProf.candidate_email || account.email,
+              target_role: localProf.target_role || account.target_role || "Any Role",
+              target_location: localProf.target_location || account.target_location || "India & Worldwide / Remote",
+              india_priority: localProf.india_priority !== false,
+              college: localProf.college || "",
+              skills_summary: localSkills,
+              work_authorization: localProf.work_authorization || "",
+              availability: localProf.availability || "Immediate",
             },
           }),
         });
       }
+      if ((browserState.jobs || []).length > 0) {
+        try {
+          const existingJobs = await apiFetch("/api/cloud/jobs", { accessToken: account.accessToken });
+          if (!(existingJobs?.jobs || []).length) {
+            for (const j of (browserState.jobs || []).slice(0, 5)) {
+              await apiFetch("/api/cloud/jobs", {
+                method: "POST",
+                accessToken: account.accessToken,
+                body: JSON.stringify({
+                  title: j.title,
+                  company: j.company,
+                  location: j.location || "India / Remote",
+                  source_url: j.source_url || null,
+                  status: "ready_to_send",
+                  match_score: j.match_score || 75,
+                  details: j.details || {},
+                }),
+              });
+            }
+          }
+        } catch {
+          // Non-fatal carryover
+        }
+      }
     }
+    setBrowserState((prev) => ({
+      ...prev,
+      rememberedAccounts: mergeRememberedAccount(prev.rememberedAccounts, {
+        name: account.name,
+        email: account.email,
+        authProvider: account.authProvider,
+        providerLabel: account.providerLabel || "Cloud Account",
+        target_role: account.target_role,
+        jobsCount: (browserState.jobs || []).length,
+        orgsCount: (browserState.connectedOrganizations || []).length,
+      }),
+    }));
+    setWelcomeBanner(
+      `Signed in cleanly as ${account.name} (${account.providerLabel || account.authProvider}) — Workspace & Express Pass ready.`
+    );
     setUser(account);
     setAuthModal(null);
   };
@@ -1792,6 +1873,132 @@ export default function App() {
     setJobNotice("Exported full workspace JSON backup.");
   };
 
+  const handleConnectOrganization = async ({ organization, career_url = "" }) => {
+    const res = await apiFetch("/api/ai/connect-organization", {
+      method: "POST",
+      body: JSON.stringify({
+        organization,
+        career_url,
+        target_role: profileForm.target_role || "Software Engineer",
+        target_location: profileForm.target_location || "India & Remote",
+        profile: { ...browserState.profile, ...profileForm },
+        max_results: 6,
+      }),
+    });
+
+    const orgRecord = {
+      organization: res.organization,
+      resolved_provider: res.resolved_provider,
+      resolved_slug: res.resolved_slug,
+      career_portal_url: res.career_portal_url,
+      live_jobs_count: res.live_jobs_count || 0,
+      portal_links: res.portal_links || {},
+      portal_kits: res.portal_kits || {},
+      summary: res.summary,
+      connected_at: new Date().toISOString(),
+    };
+
+    const incoming = normalizeAgentJobs(res.jobs || []);
+    const existingJobs = browserState.jobs || [];
+    const keys = new Set(incoming.map((j) => (j.source_url || `${j.title}::${j.company}`).toLowerCase()));
+    const mergedJobs = [...incoming, ...existingJobs.filter((j) => !keys.has((j.source_url || `${j.title}::${j.company}`).toLowerCase()))];
+
+    let updatedBoards = browserState.companyBoards || [];
+    if (["greenhouse", "lever"].includes(res.resolved_provider) && res.resolved_slug) {
+      const exists = updatedBoards.some(
+        (b) => b.provider === res.resolved_provider && b.slug.toLowerCase() === res.resolved_slug.toLowerCase()
+      );
+      if (!exists) {
+        updatedBoards = [
+          {
+            id: `${res.resolved_provider}-${res.resolved_slug}-${Date.now()}`,
+            company: res.organization,
+            provider: res.resolved_provider,
+            slug: res.resolved_slug,
+            region: "Connected Org",
+            enabled: true,
+          },
+          ...updatedBoards,
+        ];
+      }
+    }
+
+    const milestone = {
+      id: `mem-org-${Date.now()}`,
+      category: "organization",
+      key_name: `Connected ${res.organization}`,
+      value: `${res.live_jobs_count || 0} live role(s) & ${Object.keys(res.portal_links || {}).length} portal links (${res.resolved_provider})`,
+      updated_at: new Date().toISOString(),
+    };
+
+    const nextOrgs = [
+      orgRecord,
+      ...(browserState.connectedOrganizations || []).filter(
+        (o) => o.organization.toLowerCase() !== res.organization.toLowerCase()
+      ),
+    ];
+
+    const nextState = {
+      ...browserState,
+      connectedOrganizations: nextOrgs,
+      companyBoards: updatedBoards,
+      jobs: mergedJobs,
+      memories: [milestone, ...(browserState.memories || [])].slice(0, 40),
+    };
+    setBrowserState(nextState);
+    if (user?.authProvider === "browser") {
+      syncFromBrowserState(nextState);
+    } else if (user?.authProvider === "supabase") {
+      for (const j of incoming.slice(0, 4)) {
+        try {
+          await apiFetch("/api/cloud/jobs", {
+            method: "POST",
+            body: JSON.stringify({
+              title: j.title,
+              company: j.company,
+              location: j.location || "India / Remote",
+              source_url: j.source_url || null,
+              status: "ready_to_send",
+              match_score: j.match_score || 80,
+              details: j.details || {},
+            }),
+          });
+        } catch {
+          // Continue cleanly
+        }
+      }
+      await loadAll();
+    }
+    setJobNotice(res.summary);
+    return res;
+  };
+
+  const handleRemoveOrganization = (orgName) => {
+    setBrowserState((prev) => ({
+      ...prev,
+      connectedOrganizations: (prev.connectedOrganizations || []).filter(
+        (o) => o.organization.toLowerCase() !== (orgName || "").toLowerCase()
+      ),
+    }));
+  };
+
+  const modalWorkspaceStats = {
+    jobsCount: (jobData.jobs || browserState.jobs || []).length,
+    orgsCount: (browserState.connectedOrganizations || []).length,
+    hasResume: Boolean(profileForm?.resume_filename || browserState.profile?.resume_filename),
+  };
+
+  const authModalEl = authModal ? (
+    <AuthModal
+      initialMode={authModal}
+      supabaseReady={cloudAuthReady}
+      rememberedAccounts={browserState.rememberedAccounts || []}
+      workspaceStats={modalWorkspaceStats}
+      onClose={() => setAuthModal(null)}
+      onAuthenticate={handleAuthenticate}
+    />
+  ) : null;
+
   if (!user) {
     return (
       <>
@@ -1800,20 +2007,14 @@ export default function App() {
           onTryDemo={() => handleLaunchBrowserWorkspace()}
           onTryDemoWithBot={(portal) => handleLaunchBrowserWorkspace({ initialPortalBot: portal })}
         />
-        {authModal && (
-          <AuthModal
-            initialMode={authModal}
-            supabaseReady={cloudAuthReady}
-            onClose={() => setAuthModal(null)}
-            onAuthenticate={handleAuthenticate}
-          />
-        )}
+        {authModalEl}
       </>
     );
   }
 
   return (
-    <WorkspaceApp
+    <>
+      <WorkspaceApp
       user={user}
       onLogout={handleLogout}
       isCloudDemo={false}
@@ -1935,6 +2136,14 @@ export default function App() {
       onTogglePortalSession={handleTogglePortalSession}
       initialPortalBot={initialPortalBot}
       onOpenUrlInBrowser={(url) => handleBrowseWeb(null, url)}
+      connectedOrganizations={browserState.connectedOrganizations || []}
+      onConnectOrganization={handleConnectOrganization}
+      onRemoveOrganization={handleRemoveOrganization}
+      welcomeBanner={welcomeBanner}
+      onDismissWelcomeBanner={() => setWelcomeBanner("")}
+      onOpenAuthModal={() => setAuthModal("magic")}
     />
+    {authModalEl}
+    </>
   );
 }

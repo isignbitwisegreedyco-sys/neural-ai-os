@@ -51,7 +51,29 @@ export function createDefaultBrowserState(overrides = {}) {
     pitchDeck: null,
     applicationVault: { ...DEFAULT_VAULT },
     portalSessions: {},
+    connectedOrganizations: [],
+    rememberedAccounts: [],
+    lastSignedInSummary: null,
   };
+}
+
+export function mergeRememberedAccount(existingList = [], entry = {}) {
+  const email = (entry.email || "").trim().toLowerCase();
+  const provider = entry.authProvider || "browser";
+  const key = `${provider}:${email || (entry.name || "guest").toLowerCase()}`;
+  const cleanItem = {
+    key,
+    name: (entry.name || "Candidate").trim() || "Candidate",
+    email: (entry.email || "").trim(),
+    authProvider: provider,
+    providerLabel: entry.providerLabel || (provider === "supabase" ? "Cloud Sync" : "Free Workspace"),
+    target_role: entry.target_role || "Software Engineer",
+    jobsCount: Number(entry.jobsCount || 0),
+    orgsCount: Number(entry.orgsCount || 0),
+    lastSeen: new Date().toISOString(),
+  };
+  const rest = (Array.isArray(existingList) ? existingList : []).filter((a) => a.key !== key);
+  return [cleanItem, ...rest].slice(0, 6);
 }
 
 export function loadBrowserState(overrides = {}) {
@@ -68,6 +90,9 @@ export function loadBrowserState(overrides = {}) {
       profile: { ...base.profile, ...(parsed.profile || {}) },
       applicationVault: { ...base.applicationVault, ...(parsed.applicationVault || {}) },
       portalSessions: parsed.portalSessions && typeof parsed.portalSessions === "object" ? parsed.portalSessions : {},
+      connectedOrganizations: Array.isArray(parsed.connectedOrganizations) ? parsed.connectedOrganizations : [],
+      rememberedAccounts: Array.isArray(parsed.rememberedAccounts) ? parsed.rememberedAccounts : [],
+      lastSignedInSummary: parsed.lastSignedInSummary || null,
       companyBoards: Array.isArray(parsed.companyBoards) && parsed.companyBoards.length
         ? parsed.companyBoards
         : base.companyBoards,
