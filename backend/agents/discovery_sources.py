@@ -337,6 +337,44 @@ def fetch_arbeitnow_jobs(role_filter: str = "", limit: int = 8) -> List[Dict[str
     return results[:limit]
 
 
+def fetch_jobicy_jobs(role_filter: str = "", limit: int = 8) -> List[Dict[str, Any]]:
+    """Fetch public remote job postings from Jobicy's zero-key API, newest first."""
+    url = "https://jobicy.com/api/v2/remote-jobs?count=40"
+    req = urllib.request.Request(url, headers={"User-Agent": "NeuralAIOS/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            if resp.status != 200:
+                return []
+            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception:
+        return []
+    results: List[Dict[str, Any]] = []
+    for item in payload.get("jobs") or []:
+        title = html.unescape(str(item.get("jobTitle") or "").strip())
+        company = html.unescape(str(item.get("companyName") or "Remote Company").strip())
+        loc = str(item.get("jobGeo") or "Worldwide / Remote").strip()
+        job_url = sanitize_http_url(str(item.get("url") or ""))
+        desc = re.sub(r"<[^>]+>", " ", str(item.get("jobDescription") or item.get("jobExcerpt") or ""))
+        snippet = re.sub(r"\s+", " ", html.unescape(desc)).strip()[:6000]
+        if not title or not _matches_role(f"{title} {snippet}", role_filter):
+            continue
+        fresh_label, posted_ts, posted_at = _format_freshness(item.get("pubDate"))
+        results.append({
+            "title": title[:160],
+            "company": company[:80],
+            "location": loc[:80],
+            "source": "Public API (Jobicy)",
+            "source_url": job_url,
+            "snippet": snippet,
+            "contact_email": (extract_public_emails(snippet) or [""])[0],
+            "posted_at": posted_at,
+            "posted_ts": posted_ts,
+            "freshness_label": fresh_label,
+        })
+    results.sort(key=lambda r: r.get("posted_ts", 0.0), reverse=True)
+    return results[:limit]
+
+
 def _default_ats_fetcher(slug: str, role_filter: str = "", limit: int = 8) -> List[Dict[str, Any]]:
     found = fetch_greenhouse_jobs(slug, role_filter=role_filter, limit=limit)
     if found:
@@ -602,12 +640,12 @@ def find_company_referrers(
 _DEFAULT_PUBLIC_BOARDS: Tuple[Dict[str, str], ...] = (
     {"company": "Groww", "provider": "greenhouse", "slug": "groww"},
     {"company": "Razorpay", "provider": "greenhouse", "slug": "razorpaysoftwareprivatelimited"},
-    {"company": "Postman", "provider": "greenhouse", "slug": "postman"},
-    {"company": "BrowserStack", "provider": "greenhouse", "slug": "browserstack"},
-    {"company": "PhonePe", "provider": "greenhouse", "slug": "phonepe"},
-    {"company": "Swiggy", "provider": "greenhouse", "slug": "swiggy"},
-    {"company": "Stripe", "provider": "greenhouse", "slug": "stripe"},
     {"company": "Meesho", "provider": "lever", "slug": "meesho"},
+    {"company": "CRED", "provider": "lever", "slug": "cred"},
+    {"company": "MongoDB", "provider": "greenhouse", "slug": "mongodb"},
+    {"company": "Rubrik", "provider": "greenhouse", "slug": "rubrik"},
+    {"company": "Stripe", "provider": "greenhouse", "slug": "stripe"},
+    {"company": "Notion", "provider": "ashby", "slug": "notion"},
 )
 
 
@@ -659,6 +697,8 @@ def run_public_job_hunt(
             comp = str(b.get("company") or slug)
             if prov == "lever":
                 return f"{comp} (Lever)", fetch_lever_jobs(slug, role_filter=role_clean, limit=4, company_name=comp)
+            if prov == "ashby":
+                return f"{comp} (Ashby)", fetch_ashby_jobs(slug, role_filter=role_clean, limit=4, company_name=comp)
             return f"{comp} (Greenhouse)", fetch_greenhouse_jobs(slug, role_filter=role_clean, limit=4, company_name=comp)
 
         with ThreadPoolExecutor(max_workers=6) as pool:
@@ -667,6 +707,7 @@ def run_public_job_hunt(
             if include_public_apis:
                 api_futs.append(("Remotive", pool.submit(fetch_remotive_jobs, role_clean, 6)))
                 api_futs.append(("Arbeitnow", pool.submit(fetch_arbeitnow_jobs, role_clean, 6)))
+                api_futs.append(("Jobicy", pool.submit(fetch_jobicy_jobs, role_clean, 6)))
             for f in futs:
                 try:
                     label, found = f.result(timeout=6)

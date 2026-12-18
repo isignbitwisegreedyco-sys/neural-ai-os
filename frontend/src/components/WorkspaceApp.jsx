@@ -72,7 +72,6 @@ const STARTER_PROMPTS = [
 export default function WorkspaceApp({
   user,
   onLogout,
-  isCloudDemo,
   isSupabaseConfigured = false,
   apiError = "",
   onRefresh,
@@ -467,8 +466,6 @@ export default function WorkspaceApp({
                     <>
                       Free<span className="hidden sm:inline">&nbsp;Workspace</span>
                     </>
-                  ) : isCloudDemo ? (
-                    "Preview"
                   ) : isCloudUser ? (
                     "Cloud"
                   ) : (
@@ -1191,15 +1188,24 @@ export default function WorkspaceApp({
                     <div className="text-center py-10 space-y-3">
                       <Globe className="h-9 w-9 mx-auto text-stone-400" />
                       <p className="text-xs text-stone-500">
-                        Enter a URL or search query above to browse like Edge, Chrome, Comet, and Atlas.
+                        Enter any public company career portal or job posting URL above to inspect fields, read requirements, or ask Page Copilot.
                       </p>
-                      <button
-                        type="button"
-                        onClick={() => handleBrowseWeb(null, "httpbin.org/forms/post")}
-                        className="px-4 py-2 rounded-full bg-[#111111] text-white text-xs font-semibold"
-                      >
-                        Try live form demo
-                      </button>
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        {[
+                          { label: "Inspect Stripe Careers (Greenhouse)", url: "https://boards.greenhouse.io/stripe" },
+                          { label: "Inspect Groww Careers (India ATS)", url: "https://boards.greenhouse.io/groww" },
+                          { label: "Inspect Notion Careers (Ashby)", url: "https://jobs.ashbyhq.com/notion" },
+                        ].map((site) => (
+                          <button
+                            key={site.url}
+                            type="button"
+                            onClick={() => handleBrowseWeb(null, site.url)}
+                            className="px-3.5 py-2 rounded-full bg-[#111111] hover:bg-stone-800 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            {site.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   ) : showFormInspector ? (
                     <div className="space-y-4">

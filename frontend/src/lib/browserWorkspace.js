@@ -93,6 +93,33 @@ export function loadBrowserState(overrides = {}) {
     if (!raw) return createDefaultBrowserState(overrides);
     const parsed = JSON.parse(raw);
     const base = createDefaultBrowserState(overrides);
+    const deadBoardIds = new Set([
+      "gh-postman",
+      "gh-browserstack",
+      "lever-chargebee",
+      "gh-phonepe",
+      "gh-swiggy",
+      "lever-atlassian",
+      "gh-notion",
+    ]);
+    const savedBoards = Array.isArray(parsed.companyBoards)
+      ? parsed.companyBoards.filter((b) => b && !deadBoardIds.has(b.id))
+      : [];
+    const savedBoardIds = new Set(savedBoards.map((b) => b.id));
+    const mergedBoards =
+      savedBoards.length > 0
+        ? [...savedBoards, ...base.companyBoards.filter((b) => !savedBoardIds.has(b.id))]
+        : base.companyBoards;
+
+    const savedApis = Array.isArray(parsed.publicApis)
+      ? parsed.publicApis.filter((a) => a && a.id !== "themuse")
+      : [];
+    const savedApiIds = new Set(savedApis.map((a) => a.id));
+    const mergedApis =
+      savedApis.length > 0
+        ? [...savedApis, ...base.publicApis.filter((a) => !savedApiIds.has(a.id))]
+        : base.publicApis;
+
     return {
       ...base,
       ...parsed,
@@ -107,12 +134,8 @@ export function loadBrowserState(overrides = {}) {
         ...(parsed.connectedPlugins && typeof parsed.connectedPlugins === "object" ? parsed.connectedPlugins : {}),
       },
       atsBuilderDraft: parsed.atsBuilderDraft || null,
-      companyBoards: Array.isArray(parsed.companyBoards) && parsed.companyBoards.length
-        ? parsed.companyBoards
-        : base.companyBoards,
-      publicApis: Array.isArray(parsed.publicApis) && parsed.publicApis.length
-        ? parsed.publicApis
-        : base.publicApis,
+      companyBoards: mergedBoards,
+      publicApis: mergedApis,
       radarPortals: base.radarPortals,
     };
   } catch {

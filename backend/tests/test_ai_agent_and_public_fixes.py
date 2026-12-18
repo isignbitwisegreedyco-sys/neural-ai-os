@@ -573,6 +573,44 @@ class AiAgentAndPublicFixesTests(unittest.TestCase):
             self.assertIn("ats_audit", body_chat["actions"])
             self.assertTrue(len(body_chat["actions"].get("add_jobs") or []) >= 1)
 
+    def test_jobicy_ashby_hunt_and_naukri_city_slug_cleanliness(self):
+        from agents.career_ai_agent import build_portal_bot_kit
+        from agents.discovery_sources import run_public_job_hunt
+
+        kit = build_portal_bot_kit(
+            "naukri",
+            {"target_role": "Backend Engineer", "target_location": "India & Worldwide / Remote"},
+        )
+        naukri_url = kit["search_links"][0]["url"]
+        self.assertIn("naukri.com/backend-engineer-jobs-in-india", naukri_url)
+        self.assertNotIn("worldwide", naukri_url)
+
+        ashby_board = [{"company": "Notion", "provider": "ashby", "slug": "notion"}]
+        mock_jobs = [
+            {
+                "title": "Software Engineer, Platform",
+                "company": "Notion",
+                "location": "Remote",
+                "source": "Company Portal (Ashby)",
+                "source_url": "https://jobs.ashbyhq.com/notion/123",
+                "snippet": "Python Distributed Systems",
+                "posted_at": "",
+                "posted_ts": 0.0,
+                "freshness_label": "Fresh · 1d ago",
+            }
+        ]
+        with patch("agents.discovery_sources.fetch_ashby_jobs", return_value=mock_jobs):
+            res = run_public_job_hunt(
+                target_role="Software Engineer",
+                boards=ashby_board,
+                include_public_apis=False,
+                include_referrers=False,
+                max_results=5,
+            )
+        self.assertIn("Notion (Ashby)", res["sources_scanned"])
+        self.assertEqual(len(res["jobs"]), 1)
+        self.assertEqual(res["jobs"][0]["source_url"], "https://jobs.ashbyhq.com/notion/123")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -354,9 +354,12 @@ def build_portal_bot_kit(
     if mode == "naukri":
         headline = f"{role} | {', '.join(skills[:6]) or 'Open to Opportunities'} | {availability}{f' | {college}' if college else ''}"[:250]
         key_skills = ", ".join(skills[:14]) or "Add skills or upload resume to populate Naukri Key Skills"
-        city = loc.split(",")[0].strip() or "Bengaluru"
+        loc_lower = loc.lower()
+        india_cities = ("bengaluru", "bangalore", "hyderabad", "pune", "mumbai", "delhi", "gurugram", "gurgaon", "noida", "chennai", "kolkata", "india")
+        matched_city = next((c for c in india_cities if c in loc_lower), "")
+        city = matched_city.title() if matched_city else ("India" if ("&" in loc or "/" in loc or not loc.strip()) else loc.split(",")[0].strip())
         role_slug = re.sub(r"[^a-z0-9]+", "-", role.lower()).strip("-") or "software-engineer"
-        city_slug = re.sub(r"[^a-z0-9]+", "-", city.lower()).strip("-") or "india"
+        city_slug = matched_city or (re.sub(r"[^a-z0-9]+", "-", city.lower()).strip("-") or "india")
         recruiter_dm = (
             f"Hi {comp} Hiring Team — reaching out regarding your {role} opening ({city}). "
             f"My core stack includes {top_skills}"
@@ -448,7 +451,7 @@ def build_portal_bot_kit(
         "referral_dm": ref_draft["body"],
         "search_links": [
             {"label": f"Direct ATS X-Ray ({comp if company_hint else role})", "url": _g(f'(site:boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.ashbyhq.com) "{comp if company_hint else role}" "{loc}"')},
-            {"label": "India Startups & Fintech ATS", "url": _g(f'(site:boards.greenhouse.io OR site:jobs.lever.co) (Razorpay OR Groww OR CRED OR Meesho OR Swiggy) "{role}"')},
+            {"label": "India Startups & Enterprise ATS", "url": _g(f'(site:boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.ashbyhq.com) (Razorpay OR Groww OR CRED OR Meesho OR MongoDB OR Rubrik) "{role}"')},
         ],
         "summary": (
             f"Hopin Express Apply Pack ({comp} · {role}):\n"
@@ -524,8 +527,15 @@ def connect_organization_autopilot(
         "groww": ("greenhouse", "groww"),
         "meesho": ("lever", "meesho"),
         "cred": ("lever", "cred"),
-        "chargebee": ("lever", "chargebee"),
-        "atlassian": ("lever", "atlassian"),
+        "mongodb": ("greenhouse", "mongodb"),
+        "rubrik": ("greenhouse", "rubrik"),
+        "elastic": ("greenhouse", "elastic"),
+        "notion": ("ashby", "notion"),
+        "linear": ("ashby", "linear"),
+        "openai": ("ashby", "openai"),
+        "perplexity": ("ashby", "perplexity"),
+        "supabase": ("ashby", "supabase"),
+        "ramp": ("ashby", "ramp"),
     }
     if not resolved_provider and compact in known_aliases:
         resolved_provider, resolved_slug = known_aliases[compact]

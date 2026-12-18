@@ -1,6 +1,6 @@
 {
-  "version": "2.0",
-  "note": "Expandable catalog of public job APIs and official company ATS career boards. Users can also add or remove boards directly inside the app.",
+  "version": "2.1",
+  "note": "Verified live catalog of public job APIs and official company ATS career boards (Greenhouse, Lever, Ashby). Users can also add or remove boards directly inside the app.",
   "publicApis": [
     {
       "id": "remotive",
@@ -22,13 +22,6 @@
       "region": "Global / Remote",
       "type": "jobicy",
       "enabled": true
-    },
-    {
-      "id": "themuse",
-      "name": "The Muse",
-      "region": "Global / Hybrid",
-      "type": "themuse",
-      "enabled": true
     }
   ],
   "companyBoards": [
@@ -36,13 +29,16 @@
     { "id": "lever-meesho", "company": "Meesho", "provider": "lever", "slug": "meesho", "region": "India", "enabled": true },
     { "id": "lever-cred", "company": "CRED", "provider": "lever", "slug": "cred", "region": "India", "enabled": true },
     { "id": "gh-razorpay", "company": "Razorpay", "provider": "greenhouse", "slug": "razorpaysoftwareprivatelimited", "region": "India", "enabled": true },
-    { "id": "gh-postman", "company": "Postman", "provider": "greenhouse", "slug": "postman", "region": "India & Global", "enabled": true },
-    { "id": "gh-browserstack", "company": "BrowserStack", "provider": "greenhouse", "slug": "browserstack", "region": "India & Global", "enabled": true },
-    { "id": "lever-chargebee", "company": "Chargebee", "provider": "lever", "slug": "chargebee", "region": "India & Global", "enabled": true },
-    { "id": "gh-phonepe", "company": "PhonePe", "provider": "greenhouse", "slug": "phonepe", "region": "India", "enabled": true },
-    { "id": "gh-swiggy", "company": "Swiggy", "provider": "greenhouse", "slug": "swiggy", "region": "India", "enabled": true },
+    { "id": "gh-mongodb", "company": "MongoDB", "provider": "greenhouse", "slug": "mongodb", "region": "India & Global", "enabled": true },
+    { "id": "gh-rubrik", "company": "Rubrik", "provider": "greenhouse", "slug": "rubrik", "region": "India & Global", "enabled": true },
+    { "id": "gh-elastic", "company": "Elastic", "provider": "greenhouse", "slug": "elastic", "region": "India & Remote", "enabled": true },
     { "id": "gh-stripe", "company": "Stripe", "provider": "greenhouse", "slug": "stripe", "region": "Global / India", "enabled": true },
     { "id": "gh-figma", "company": "Figma", "provider": "greenhouse", "slug": "figma", "region": "Global", "enabled": true },
+    { "id": "ashby-notion", "company": "Notion", "provider": "ashby", "slug": "notion", "region": "Global", "enabled": true },
+    { "id": "ashby-linear", "company": "Linear", "provider": "ashby", "slug": "linear", "region": "Global / Remote", "enabled": true },
+    { "id": "ashby-openai", "company": "OpenAI", "provider": "ashby", "slug": "openai", "region": "Global", "enabled": true },
+    { "id": "ashby-perplexity", "company": "Perplexity", "provider": "ashby", "slug": "perplexity", "region": "Global", "enabled": true },
+    { "id": "ashby-supabase", "company": "Supabase", "provider": "ashby", "slug": "supabase", "region": "Global / Remote", "enabled": true },
     { "id": "gh-airbnb", "company": "Airbnb", "provider": "greenhouse", "slug": "airbnb", "region": "Global / India", "enabled": true },
     { "id": "gh-databricks", "company": "Databricks", "provider": "greenhouse", "slug": "databricks", "region": "Global / India", "enabled": true },
     { "id": "gh-cloudflare", "company": "Cloudflare", "provider": "greenhouse", "slug": "cloudflare", "region": "Global / India", "enabled": true },
@@ -52,9 +48,9 @@
     { "id": "gh-gitlab", "company": "GitLab", "provider": "greenhouse", "slug": "gitlab", "region": "Global / Remote", "enabled": true },
     { "id": "gh-coinbase", "company": "Coinbase", "provider": "greenhouse", "slug": "coinbase", "region": "Global / India", "enabled": true },
     { "id": "gh-twilio", "company": "Twilio", "provider": "greenhouse", "slug": "twilio", "region": "Global / India", "enabled": true },
-    { "id": "lever-atlassian", "company": "Atlassian", "provider": "lever", "slug": "atlassian", "region": "Global / India", "enabled": false },
+    { "id": "ashby-ramp", "company": "Ramp", "provider": "ashby", "slug": "ramp", "region": "Global", "enabled": false },
+    { "id": "gh-grafanalabs", "company": "Grafana Labs", "provider": "greenhouse", "slug": "grafanalabs", "region": "Global / Remote", "enabled": false },
     { "id": "gh-dropbox", "company": "Dropbox", "provider": "greenhouse", "slug": "dropbox", "region": "Global / Remote", "enabled": false },
-    { "id": "gh-notion", "company": "Notion", "provider": "greenhouse", "slug": "notion", "region": "Global", "enabled": false },
     { "id": "gh-brex", "company": "Brex", "provider": "greenhouse", "slug": "brex", "region": "Global / Remote", "enabled": false }
   ],
   "radarPortals": [

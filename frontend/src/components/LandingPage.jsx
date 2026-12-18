@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import BrandLogo from "./BrandLogo";
 import FloatingBotDock from "./FloatingBotDock";
 import { buildPortalBotKit } from "../lib/portalAutofill";
@@ -10,17 +10,22 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  ExternalLink,
   FileCheck2,
   Globe,
   KeyRound,
   Layers,
   Linkedin,
+  Loader2,
   Mic,
   Presentation,
   Radar,
+  RefreshCw,
+  Search,
   Send,
   ShieldCheck,
   Sparkles,
+  Upload,
   UserPlus,
   X,
   Zap,
@@ -146,7 +151,7 @@ const FAQS = [
   },
   {
     q: "Does it support both India-priority hiring and global remote roles?",
-    a: "Yes. Toggle India + Worldwide priority cleanly across company boards (Razorpay, Groww, CRED, Meesho, Swiggy, PhonePe) alongside global remote feeds (Stripe, Figma, Databricks, Vercel, Remotive, Arbeitnow).",
+    a: "Yes. Toggle India + Worldwide priority cleanly across verified official boards (Razorpay, Groww, CRED, Meesho, MongoDB, Rubrik) alongside global ATS & remote feeds (Stripe, Figma, Notion, Linear, Databricks, Vercel, Remotive, Arbeitnow, Jobicy).",
   },
 ];
 
@@ -157,27 +162,23 @@ const COMPANIES = [
   "Groww",
   "CRED",
   "Meesho",
+  "MongoDB",
+  "Rubrik",
   "Vercel",
   "Databricks",
-  "Swiggy",
-  "PhonePe",
   "Anthropic",
   "Notion",
   "Linear",
-  "Atlassian",
+  "OpenAI",
 ];
 
-const VAULT_PREVIEW_ROWS = [
-  { label: "Full Name & Email", val: "Synced from Resume PDF ✓" },
-  { label: "LinkedIn & GitHub", val: "Auto-extracted links ✓" },
-  { label: "Degree & Grad Year", val: "B.Tech · 2024 ✓" },
-  { label: "1-Click Bookmarklet", val: "Armed for Greenhouse / Workday ✓" },
-];
-
-export default function LandingPage({ onOpenAuth, onTryDemo, onTryDemoWithBot }) {
+export default function LandingPage({ onOpenAuth, onEnterWorkspace, onEnterWorkspaceWithBot }) {
   const [openFaq, setOpenFaq] = useState(0);
   const [heroTab, setHeroTab] = useState("ats");
-  const [demoPrepared, setDemoPrepared] = useState(false);
+  const [liveRole, setLiveRole] = useState("Software Engineer");
+  const [liveJobs, setLiveJobs] = useState([]);
+  const [loadingJobs, setLoadingJobs] = useState(true);
+  const [jobsError, setJobsError] = useState("");
   const [activeWorkflow, setActiveWorkflow] = useState(0);
   const [tilt, setTilt] = useState({ rx: 0, ry: 0 });
   const [botDockOpen, setBotDockOpen] = useState(false);
@@ -189,10 +190,41 @@ export default function LandingPage({ onOpenAuth, onTryDemo, onTryDemoWithBot })
       role: "assistant",
       agent_name: "NeuralJobs AI Bots",
       content:
-        "Pick a portal bot above (Hopin, Workday, Naukri, LinkedIn) or ask anything right here — or launch Free Workspace to sync your resume, ⌘K All Actions & Pipeline!",
+        "Pick a portal bot above (Hopin, Workday, Naukri, LinkedIn) or ask any career command directly here, or click Launch Free Workspace to upload your resume and match live jobs.",
       created_at: new Date().toISOString(),
     },
   ]);
+
+  const fetchLiveHeroJobs = async (roleQuery = liveRole) => {
+    setLoadingJobs(true);
+    setJobsError("");
+    try {
+      const apiBase = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
+      const res = await fetch(`${apiBase}/api/jobs/public-hunt`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target_role: (roleQuery || "Software Engineer").trim(),
+          target_location: "India & Worldwide / Remote",
+          india_priority: true,
+          include_public_apis: true,
+          include_referrers: false,
+          max_results: 3,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setLiveJobs(Array.isArray(data?.jobs) ? data.jobs.slice(0, 3) : []);
+    } catch {
+      setJobsError("Could not reach live ATS feed right now. Retry or open workspace directly.");
+    } finally {
+      setLoadingJobs(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchLiveHeroJobs("Software Engineer");
+  }, []);
 
   const handleLandingBotSend = async (text, pMode = "") => {
     const clean = (text || "").trim();
@@ -252,7 +284,7 @@ export default function LandingPage({ onOpenAuth, onTryDemo, onTryDemoWithBot })
     }
   };
 
-  const launchLandingBotDemo = (portalId, promptText) => {
+  const openLandingBot = (portalId, promptText) => {
     setBotMode(portalId);
     setBotDockOpen(true);
     if (promptText) {
@@ -301,7 +333,7 @@ export default function LandingPage({ onOpenAuth, onTryDemo, onTryDemoWithBot })
               Sign in / Cloud
             </button>
             <button
-              onClick={onTryDemo}
+              onClick={onEnterWorkspace}
               className="cta-shimmer inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-gradient-to-r from-[#0F172A] to-[#1E1B4B] hover:from-[#1E293B] hover:to-[#312E81] text-white text-sm font-semibold transition shadow-sm cursor-pointer"
             >
               Open workspace <ArrowRight className="h-3.5 w-3.5" />
@@ -334,7 +366,7 @@ export default function LandingPage({ onOpenAuth, onTryDemo, onTryDemoWithBot })
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <button
-                  onClick={onTryDemo}
+                  onClick={onEnterWorkspace}
                   className="cta-shimmer inline-flex items-center gap-2 px-6 py-3.5 rounded-full bg-gradient-to-r from-[#0F172A] via-[#1E1B4B] to-[#0F172A] hover:shadow-lg text-white text-sm font-bold shadow-md transition cursor-pointer"
                 >
                   Launch free workspace <ArrowRight className="h-4 w-4" />
@@ -389,22 +421,22 @@ export default function LandingPage({ onOpenAuth, onTryDemo, onTryDemoWithBot })
                     </div>
                     <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-400/15 border border-emerald-400/35 text-emerald-300 text-[10px] font-bold">
                       <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-ping" />
-                      EARLY ACCESS
+                      LIVE ATS FEED
                     </span>
                   </div>
 
                   {/* Queue Advantage Visualizer */}
                   <div className="relative mt-4 pt-3 border-t border-white/10 space-y-1.5 text-[10px]">
                     <div className="flex items-center justify-between text-slate-300">
-                      <span>Crowded public board</span>
-                      <span className="font-mono text-rose-300">Applicant #1,142 · Buried</span>
+                      <span>Standard job aggregators</span>
+                      <span className="font-mono text-rose-300">Delayed listings · High volume</span>
                     </div>
                     <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
                       <div className="h-full w-11/12 rounded-full bg-rose-400/45" />
                     </div>
                     <div className="flex items-center justify-between text-emerald-300 font-semibold pt-1">
-                      <span>NeuralJobs Express + Insider Note</span>
-                      <span className="font-mono">Top 5 · Fresh 3h ago</span>
+                      <span>NeuralJobs Direct ATS + Referrals</span>
+                      <span className="font-mono">Live Greenhouse · Lever · Ashby</span>
                     </div>
                     <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
                       <div className="h-full w-1/4 rounded-full bg-gradient-to-r from-emerald-400 to-cyan-300 transition-all duration-700" />
@@ -415,9 +447,9 @@ export default function LandingPage({ onOpenAuth, onTryDemo, onTryDemoWithBot })
                 {/* Interactive Stage Switcher inside the Card */}
                 <div className="px-4 pt-3 bg-slate-50/90 border-b border-slate-200/70 flex items-center gap-1.5 text-[11px] font-bold">
                   {[
-                    { id: "ats", label: "1. Fresh ATS Drop" },
-                    { id: "vault", label: "2. 1-Click Vault" },
-                    { id: "prep", label: "3. Interview & Pitch" },
+                    { id: "ats", label: "1. Live ATS Drops" },
+                    { id: "vault", label: "2. Upload & ATS Studio" },
+                    { id: "prep", label: "3. Portal AI Bots" },
                   ].map((item) => (
                     <button
                       key={item.id}
@@ -435,106 +467,127 @@ export default function LandingPage({ onOpenAuth, onTryDemo, onTryDemoWithBot })
                 </div>
 
                 {/* Tab Content */}
-                <div className="p-4 space-y-3 bg-slate-50/60 min-h-[224px] flex flex-col justify-between">
+                <div className="p-4 space-y-3 bg-slate-50/60 min-h-[252px] flex flex-col justify-between">
                   {heroTab === "ats" && (
-                    <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3 fade-up">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="flex flex-wrap items-center gap-1.5 mb-1">
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 inline-flex items-center gap-1">
-                              <Clock className="h-2.5 w-2.5" /> Fresh · 3h ago
-                            </span>
-                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                              Greenhouse ATS
-                            </span>
-                          </div>
-                          <div className="text-sm font-extrabold text-[#0F172A]">Software Engineer · Backend &amp; AI</div>
-                          <div className="text-xs text-slate-500 mt-0.5">Razorpay · Bengaluru / Hybrid</div>
+                    <div className="space-y-2.5 fade-up">
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          fetchLiveHeroJobs(liveRole);
+                        }}
+                        className="flex items-center gap-1.5"
+                      >
+                        <input
+                          type="text"
+                          value={liveRole}
+                          onChange={(e) => setLiveRole(e.target.value)}
+                          placeholder="Search role (e.g. Backend Engineer)..."
+                          className="flex-1 px-3 py-1.5 rounded-full bg-white border border-slate-200 text-xs focus:outline-none focus:border-[#0F172A]"
+                        />
+                        <button
+                          type="submit"
+                          disabled={loadingJobs}
+                          className="px-3 py-1.5 rounded-full bg-[#0F172A] hover:bg-slate-800 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          {loadingJobs ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+                          Live Scan
+                        </button>
+                      </form>
+
+                      {loadingJobs ? (
+                        <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+                          <Loader2 className="h-4 w-4 animate-spin text-emerald-600" /> Fetching real ATS jobs...
                         </div>
-                        <span className="text-[11px] font-extrabold font-mono px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          94% Match
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5 text-[11px]">
-                        <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 font-semibold">Python · React</span>
-                        <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-semibold">Apply draft ready</span>
-                        <span className="px-2 py-0.5 rounded-md bg-cyan-50 text-cyan-800 font-semibold">Insider link attached</span>
-                      </div>
-                      <div className="flex items-center gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => setDemoPrepared((v) => !v)}
-                          className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                            demoPrepared
-                              ? "bg-emerald-600 text-white shadow-xs"
-                              : "bg-[#0F172A] hover:bg-[#1E1B4B] text-white"
-                          }`}
-                        >
-                          {demoPrepared ? "Apply + Referral Queued ✓" : "Preview Instant Queue"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={onTryDemo}
-                          className="px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0F172A] text-xs font-bold transition cursor-pointer"
-                        >
-                          Open live
-                        </button>
-                      </div>
+                      ) : jobsError ? (
+                        <div className="bg-white border border-rose-200 rounded-2xl p-4 text-xs text-rose-700 space-y-2">
+                          <div>{jobsError}</div>
+                          <button
+                            type="button"
+                            onClick={() => fetchLiveHeroJobs(liveRole)}
+                            className="px-3 py-1 rounded-full bg-rose-50 border border-rose-200 font-bold"
+                          >
+                            Retry Live Feed
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {liveJobs.map((job) => (
+                            <div
+                              key={job.id || `${job.company}-${job.title}`}
+                              className="bg-white border border-slate-200 rounded-2xl p-3 shadow-2xs flex items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-extrabold text-[#0F172A] truncate">{job.title}</div>
+                                <div className="text-[11px] text-slate-500 truncate">
+                                  {job.company} · {job.location} · {job.freshness_label || "Direct ATS"}
+                                </div>
+                              </div>
+                              {job.source_url && (
+                                <a
+                                  href={job.source_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 font-bold text-[10px]"
+                                >
+                                  Apply <ExternalLink className="h-2.5 w-2.5" />
+                                </a>
+                              )}
+                            </div>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={onEnterWorkspace}
+                            className="w-full py-2.5 rounded-xl bg-[#0F172A] hover:bg-[#1E1B4B] text-white text-xs font-bold transition cursor-pointer"
+                          >
+                            Upload Resume &amp; Match Full Queue →
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
                   {heroTab === "vault" && (
-                    <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-2.5 fade-up">
+                    <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3 fade-up">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-extrabold text-[#0F172A] flex items-center gap-1.5">
-                          <FileCheck2 className="h-4 w-4 text-emerald-600" /> Auto-Populated Application Vault
+                          <FileCheck2 className="h-4 w-4 text-emerald-600" /> AI Resume Upload &amp; ATS Builder
                         </span>
-                        <span className="text-[10px] font-mono font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full">
-                          0 Passwords Saved
+                        <span className="text-[10px] font-mono font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
+                          PDF · DOCX · TXT
                         </span>
                       </div>
-                      <div className="space-y-1.5">
-                        {VAULT_PREVIEW_ROWS.map((row) => (
-                          <div
-                            key={row.label}
-                            className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/70 text-[11px]"
-                          >
-                            <span className="font-semibold text-slate-700">{row.label}</span>
-                            <span className="font-mono text-emerald-700 font-semibold">{row.val}</span>
-                          </div>
-                        ))}
-                      </div>
+                      <p className="text-xs text-slate-600 leading-relaxed">
+                        Upload your resume in the free workspace to extract contact links, skills &amp; headings (`SUMMARY`, `SKILLS`, `EXPERIENCE`, `PROJECTS`, `EDUCATION`), get an instant `0–100` ATS score, and match live jobs automatically.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={onEnterWorkspace}
+                        className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Upload className="h-3.5 w-3.5" /> Upload Resume &amp; Build Profile Now
+                      </button>
                     </div>
                   )}
 
                   {heroTab === "prep" && (
                     <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3 fade-up">
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="space-y-1">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">
-                            4-Round Mock Interview + 5-Slide Deck
-                          </span>
-                          <div className="text-sm font-extrabold text-[#0F172A]">
-                            Hiring Manager Round @ Razorpay
-                          </div>
-                          <p className="text-[11px] text-slate-500">
-                            STAR rubric checks ownership verbs, latency metrics &amp; architectural trade-offs live.
-                          </p>
-                        </div>
-                        <div className="shrink-0 h-14 w-14 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-col items-center justify-center">
-                          <span className="text-base font-extrabold font-mono text-emerald-700 leading-none">88</span>
-                          <span className="text-[9px] font-bold text-emerald-600 uppercase mt-0.5">Score</span>
-                        </div>
+                      <div className="text-xs font-extrabold text-[#0F172A]">
+                        Launch Live Portal AI Bots &amp; Automation
                       </div>
-                      <div className="p-2.5 rounded-xl bg-[#0F172A] text-white text-[11px] flex items-center justify-between">
-                        <span className="truncate font-medium">Slide 04 · Your 30-60-90 Day Value Plan</span>
-                        <button
-                          type="button"
-                          onClick={onTryDemo}
-                          className="shrink-0 px-2.5 py-1 rounded-full bg-emerald-500 hover:bg-emerald-400 text-[#0F172A] font-bold text-[10px] transition cursor-pointer"
-                        >
-                          Generate yours →
-                        </button>
+                      <p className="text-[11px] text-slate-600">
+                        Chat live with our AI Bots for Hopin Express ATS outreach, Workday forms, Naukri India recruiter DMs, or LinkedIn referral notes.
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        {FEATURED_LANDING_BOTS.map((b) => (
+                          <button
+                            key={b.id}
+                            type="button"
+                            onClick={() => openLandingBot(b.id, b.samplePrompt)}
+                            className="px-3 py-2 rounded-xl bg-slate-50 hover:bg-[#0F172A] hover:text-white border border-slate-200 text-[11px] font-bold text-left transition cursor-pointer"
+                          >
+                            {b.name} →
+                          </button>
+                        ))}
                       </div>
                     </div>
                   )}
@@ -543,15 +596,15 @@ export default function LandingPage({ onOpenAuth, onTryDemo, onTryDemoWithBot })
                   <div className="pt-1 flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={onTryDemo}
-                      className="flex-1 text-left px-3.5 py-2.5 rounded-full bg-white hover:bg-slate-100 border border-slate-200 text-xs text-slate-500 font-medium transition truncate cursor-pointer"
+                      onClick={() => openLandingBot("hopin", "Find fresh Software Engineer openings and queue Apply + Referral drafts")}
+                      className="flex-1 text-left px-3.5 py-2.5 rounded-full bg-white hover:bg-slate-100 border border-slate-200 text-xs text-slate-600 font-medium transition truncate cursor-pointer"
                     >
-                      “Hunt React &amp; Python roles in Bengaluru + draft referrals...”
+                      Ask Live AI Bot: “Find fresh ATS openings &amp; referral notes...”
                     </button>
                     <button
                       type="button"
-                      onClick={onTryDemo}
-                      aria-label="Launch Command OS"
+                      onClick={onEnterWorkspace}
+                      aria-label="Open Workspace"
                       className="h-9 w-9 shrink-0 rounded-full bg-gradient-to-r from-[#0F172A] to-[#1E1B4B] hover:from-emerald-600 hover:to-teal-600 text-white flex items-center justify-center transition shadow-xs cursor-pointer"
                     >
                       <Send className="h-3.5 w-3.5" />
@@ -634,7 +687,7 @@ export default function LandingPage({ onOpenAuth, onTryDemo, onTryDemoWithBot })
           </div>
           <button
             type="button"
-            onClick={() => (onTryDemoWithBot ? onTryDemoWithBot("hopin") : onTryDemo())}
+            onClick={() => (onEnterWorkspaceWithBot ? onEnterWorkspaceWithBot("hopin") : onEnterWorkspace())}
             className="self-start inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-bold transition cursor-pointer"
           >
             Open All-Actions Hub <ArrowRight className="h-3.5 w-3.5" />
@@ -661,14 +714,14 @@ export default function LandingPage({ onOpenAuth, onTryDemo, onTryDemoWithBot })
                 <div className="flex flex-wrap gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={() => launchLandingBotDemo(bot.id, bot.samplePrompt)}
+                    onClick={() => openLandingBot(bot.id, bot.samplePrompt)}
                     className="flex-1 inline-flex items-center justify-center gap-1 px-3 py-2 rounded-full bg-[#0F172A] hover:bg-slate-800 text-white text-[11px] font-bold transition cursor-pointer"
                   >
-                    <Bot className="h-3 w-3 text-emerald-300" /> Test Bot
+                    <Bot className="h-3 w-3 text-emerald-300" /> Ask Live Bot
                   </button>
                   <button
                     type="button"
-                    onClick={() => (onTryDemoWithBot ? onTryDemoWithBot(bot.id) : onTryDemo())}
+                    onClick={() => (onEnterWorkspaceWithBot ? onEnterWorkspaceWithBot(bot.id) : onEnterWorkspace())}
                     className="inline-flex items-center gap-1 px-3 py-2 rounded-full bg-slate-100 hover:bg-slate-200 text-[#0F172A] text-[11px] font-semibold transition cursor-pointer"
                   >
                     Workspace →
@@ -826,7 +879,7 @@ export default function LandingPage({ onOpenAuth, onTryDemo, onTryDemoWithBot })
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
               <button
-                onClick={onTryDemo}
+                onClick={onEnterWorkspace}
                 className="cta-shimmer inline-flex items-center gap-2 px-6 py-3 rounded-full bg-emerald-500 hover:bg-emerald-400 text-[#0F172A] text-sm font-extrabold transition cursor-pointer"
               >
                 Launch free workspace <ArrowRight className="h-4 w-4" />
@@ -867,7 +920,7 @@ export default function LandingPage({ onOpenAuth, onTryDemo, onTryDemoWithBot })
         messages={botMessages}
         sending={botSending}
         onSendMessage={handleLandingBotSend}
-        onOpenAllActions={() => (onTryDemoWithBot ? onTryDemoWithBot(botMode || "hopin") : onTryDemo())}
+        onOpenAllActions={() => (onEnterWorkspaceWithBot ? onEnterWorkspaceWithBot(botMode || "hopin") : onEnterWorkspace())}
         providerLabel="Live AI Portal Bots (Hopin · Workday · Naukri · LinkedIn)"
       />
     </div>

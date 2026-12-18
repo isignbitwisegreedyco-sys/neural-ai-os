@@ -139,8 +139,11 @@ export function buildPortalBotKit(portalId, profile = {}, vault = {}, companyInp
   }
 
   if (mode === "naukri") {
-    const citySlug = loc.split(",")[0].trim().toLowerCase().replace(/[^a-z0-9]+/g, "-") || "bengaluru";
-    const roleSlug = role.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "software-engineer";
+    const rawCity = loc.toLowerCase();
+    const knownIndiaCities = ["bengaluru", "bangalore", "hyderabad", "pune", "mumbai", "delhi", "gurugram", "gurgaon", "noida", "chennai", "kolkata", "india"];
+    const matchedCity = knownIndiaCities.find((c) => rawCity.includes(c));
+    const citySlug = matchedCity || (loc.includes("&") || loc.includes("/") ? "india" : (loc.split(",")[0].trim().toLowerCase().replace(/[^a-z0-9]+/g, "-") || "india"));
+    const roleSlug = role.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "software-engineer";
     const headline = `${role} | ${skills.slice(0, 6).join(", ") || "Open to Opportunities"} | ${availability}${college ? ` | ${college}` : ""}`.slice(0, 250);
     const keySkills = skills.slice(0, 14).join(", ") || "Add skills or upload resume to populate Naukri Key Skills";
     const recruiterDm = [
@@ -197,7 +200,7 @@ export function buildPortalBotKit(portalId, profile = {}, vault = {}, companyInp
     applyBody,
     searchLinks: [
       { label: `Direct ATS X-Ray (${hasExplicitCompany ? company : role})`, url: gUrl(`(site:boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.ashbyhq.com) "${hasExplicitCompany ? company : role}" "${loc}"`) },
-      { label: "India Fintech & Startup ATS Boards", url: gUrl(`(site:boards.greenhouse.io OR site:jobs.lever.co) (Razorpay OR Groww OR CRED OR Meesho OR Swiggy) "${role}"`) },
+      { label: "India Fintech & Enterprise ATS Boards", url: gUrl(`(site:boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.ashbyhq.com) (Razorpay OR Groww OR CRED OR Meesho OR MongoDB OR Rubrik) "${role}"`) },
     ],
     botPrompt: `Find fresh live ${role} openings${hasExplicitCompany ? ` at ${company}` : " at Razorpay or Stripe"} and queue Apply + Referral drafts`,
   };

@@ -32,6 +32,8 @@ const PRESET_ORGS = [
   { name: "Meesho", url: "https://jobs.lever.co/meesho", hint: "Lever · Bengaluru" },
   { name: "CRED", url: "https://jobs.lever.co/cred", hint: "Lever · Bengaluru" },
   { name: "Figma", url: "https://boards.greenhouse.io/figma", hint: "Greenhouse · Global" },
+  { name: "Notion", url: "https://jobs.ashbyhq.com/notion", hint: "Ashby · Global & Remote" },
+  { name: "MongoDB", url: "https://boards.greenhouse.io/mongodb", hint: "Greenhouse · India & Global" },
   { name: "Databricks", url: "https://boards.greenhouse.io/databricks", hint: "Greenhouse · Global & India" },
   { name: "Flipkart", url: "", hint: "India E-Commerce · Auto-Detect" },
   { name: "Cisco", url: "", hint: "Workday Enterprise ATS" },

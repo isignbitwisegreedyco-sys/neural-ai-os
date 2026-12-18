@@ -1211,9 +1211,9 @@ export default function App() {
     const next = { ...formValues };
     browseResult.fields.forEach((f) => {
       const k = `${f.label} ${f.name} ${f.placeholder}`.toLowerCase();
-      if (k.includes("name")) next[f.selector] = prof.candidate_name || user?.name || "Your Name";
-      else if (k.includes("email") || k.includes("mail")) next[f.selector] = prof.candidate_email || user?.email || "you@example.com";
-      else if (k.includes("city") || k.includes("location")) next[f.selector] = prof.target_location || "Any location";
+      if (k.includes("name")) next[f.selector] = prof.candidate_name || user?.name || "";
+      else if (k.includes("email") || k.includes("mail")) next[f.selector] = prof.candidate_email || user?.email || "";
+      else if (k.includes("city") || k.includes("location")) next[f.selector] = prof.target_location || "";
       else if (k.includes("note") || k.includes("comment")) next[f.selector] = `Available ${prof.availability || "immediately"}.`;
     });
     setFormValues(next);
@@ -2219,8 +2219,8 @@ export default function App() {
       <>
         <LandingPage
           onOpenAuth={(mode) => setAuthModal(mode)}
-          onTryDemo={() => handleLaunchBrowserWorkspace()}
-          onTryDemoWithBot={(portal) => handleLaunchBrowserWorkspace({ initialPortalBot: portal })}
+          onEnterWorkspace={() => handleLaunchBrowserWorkspace()}
+          onEnterWorkspaceWithBot={(portal) => handleLaunchBrowserWorkspace({ initialPortalBot: portal })}
         />
         {authModalEl}
       </>
@@ -2232,7 +2232,6 @@ export default function App() {
       <WorkspaceApp
       user={user}
       onLogout={handleLogout}
-      isCloudDemo={false}
       isSupabaseConfigured={cloudAuthReady}
       apiError={apiError}
       onRefresh={() => loadAll()}
